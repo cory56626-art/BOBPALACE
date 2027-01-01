@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#152022">
+  <title>Stockfish Coach</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header><strong>Stockfish</strong><span id="depth"></span></header>
+  <p id="waiting">Waiting for Gato. Keep Gato 4 open in another Safari window.</p>
+  <main id="coach" hidden>
+    <div id="bar"><i></i><b id="score">…</b></div>
+    <div id="board-wrap">
+      <div id="board" class="chessboard" aria-hidden="true" inert></div>
+      <svg id="arrow" viewBox="0 0 8 8" aria-hidden="true"></svg>
+    </div>
+    <div id="best" aria-live="polite"></div>
+    <div id="line"></div>
+    <div id="grade" aria-live="polite"></div>
+    <label><input type="checkbox" id="hints" checked> Show best move</label>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
