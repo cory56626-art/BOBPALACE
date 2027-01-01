@@ -4,11 +4,16 @@
 import { Chess } from './lib/chess.js';
 import { PIECES } from './board.js?v=3';
 
-const MOVETIME = 900;
+// A quick look first so a move shows at once, then a long think on the position.
+const QUICK = 1200, LONG = 90000;
+// The full Stockfish network, split up so no single file is huge.
+const PARTS = [0, 1, 2, 3, 4, 5].map(n => `./stockfish/stockfish-19.wasm.part${n}`);
+const CRASH = 'coach-full-started';
 const KEY = 'gato-coach-hints';
 const $ = id => document.getElementById(id);
 const cache = new Map();
 let engine = null, running = null, wanted = [], view = null, failed = false;
+let full = false, loading = '', drawn = 0;
 const video = $('pip'), canvas = $('screen'), frame = $('gato');
 const pen = canvas.getContext('2d');
 
@@ -51,50 +56,145 @@ function gradeMove(before, after, played) {
   if (drop < 20) return ['Mistake', 'bad'];
   return ['Blunder', 'awful'];
 }
-function start() {
-  if (engine || failed) return;
-  try { engine = new Worker('./stockfish/stockfish-19-lite-single.js'); }
-  catch { failed = true; return; }
+function listen(worker) {
+  engine = worker;
   engine.onmessage = event => read(String(event.data));
   engine.onerror = () => { failed = true; engine = null; running = null; draw(); };
+}
+function start() {
+  if (engine || failed) return;
+  try { listen(new Worker('./stockfish/stockfish-19-lite-single.js')); }
+  catch { failed = true; return; }
   engine.postMessage('uci');
-  engine.postMessage('setoption name Hash value 16');
+  engine.postMessage('setoption name Hash value 32');
+  if (self.crossOriginIsolated) upgrade();
+  else status('Using the small Stockfish: this browser would not unlock the full one.');
+}
+// Starts the engine before there is a position, so the big one is ready sooner.
+export const warm = () => start();
+
+// Said under the Watch button, so a big download or a failure can be seen.
+function status(text) { const line = $('engine'); if (line) line.textContent = text; }
+
+function launch(url, threads, hash, wait) {
+  const worker = new Worker(url);
+  return new Promise((resolve, reject) => {
+    const give = error => { clearTimeout(limit); worker.terminate(); reject(error); };
+    const limit = setTimeout(() => give(new Error('it did not start')), wait);
+    worker.onerror = event => give(new Error(event.message || 'it did not start'));
+    worker.onmessage = ({ data }) => {
+      if (data === 'uciok') {
+        worker.postMessage(`setoption name Threads value ${threads}`);
+        worker.postMessage(`setoption name Hash value ${hash}`);
+        worker.postMessage('isready');
+      } else if (data === 'readyok') { clearTimeout(limit); resolve(worker); }
+    };
+    worker.postMessage('uci');
+  });
+}
+
+// The small engine answers while the full one downloads, then hands over.
+async function upgrade() {
+  let next = null;
+  let tried = false;
+  try {
+    // If starting it just took the page down, stay with the small one for a while.
+    if (Date.now() - Number(localStorage.getItem(CRASH)) < 600000) throw new Error('it closed the page last time, try again in 10 minutes');
+    loading = 'loading full 0/6';
+    status('Downloading full Stockfish 19 (100 MB, first time only)… 0 of 6');
+    const store = await caches.open('stockfish-19.0.2').catch(() => null);
+    let have = 0;
+    const parts = await Promise.all(PARTS.map(async name => {
+      let response = await store?.match(name);
+      if (!response) {
+        response = await fetch(name);
+        if (!response.ok) throw new Error('download failed');
+        await store?.put(name, response.clone()).catch(() => {});
+      }
+      const bytes = await response.arrayBuffer();
+      loading = `loading full ${++have}/${PARTS.length}`;
+      status(`Downloading full Stockfish 19 (100 MB, first time only)… ${have} of ${PARTS.length}`);
+      draw();
+      return bytes;
+    }));
+    const wasm = URL.createObjectURL(new Blob(parts, { type: 'application/wasm' }));
+    let threads = Math.max(1, Math.min(navigator.hardwareConcurrency || 4, 16) - 1);
+    status('Starting full Stockfish 19…');
+    localStorage.setItem(CRASH, String(Date.now()));
+    tried = true;
+    const url = `./stockfish/stockfish-19.js#${encodeURIComponent(wasm)}`;
+    try { next = await launch(url, threads, 128, 25000); }
+    catch {
+      // Starting many threads now and then hangs; a smaller second go gets through.
+      status('Starting took too long, trying again…');
+      threads = Math.min(threads, 2);
+      next = await launch(url, threads, 64, 45000);
+    }
+    localStorage.removeItem(CRASH);
+    URL.revokeObjectURL(wasm);
+    engine?.terminate();
+    running = null; full = true; failed = false; loading = '';
+    listen(next);
+    status(`Full Stockfish 19 ready, using ${threads} ${threads === 1 ? 'core' : 'cores'}.`);
+    pump(); draw();
+  } catch (error) {
+    // Only a page that closed mid-start should leave the marker behind.
+    if (tried) try { localStorage.removeItem(CRASH); } catch { /* private mode */ }
+    loading = 'lite (full failed)';
+    status(`Using the small Stockfish. The full one failed: ${error.message}`);
+    draw();
+  }
 }
 function read(line) {
   if (!running) return;
   if (line.startsWith('info ') && !/ (upper|lower)bound/.test(line)) {
     const score = / score (cp|mate) (-?\d+)/.exec(line), pv = / pv (.+)$/.exec(line);
     if (!score || !pv) return;
-    running.result = { score: { [score[1]]: Number(score[2]) }, pv: pv[1].split(' '), depth: Number(/ depth (\d+)/.exec(line)?.[1] || 0), done: false };
-    if (!running.stopped) draw();
+    running.result = { score: { [score[1]]: Number(score[2]) }, pv: pv[1].split(' '), depth: Number(/ depth (\d+)/.exec(line)?.[1] || 0), done: false, full };
+    if (!running.stopped && Date.now() - drawn > 300) draw();
   } else if (line.startsWith('bestmove')) {
-    const { fen, result, stopped } = running;
+    const { fen, result, stopped, long } = running;
     running = null;
-    if (!stopped && result) {
-      cache.set(fen, { ...result, done: true });
+    const old = cache.get(fen);
+    // Anything thought about for long enough is worth keeping.
+    if (result && (!stopped || result.depth >= 12) && (!old || (full && !old.full) || result.depth >= old.depth)) {
+      cache.set(fen, { ...result, done: true, settled: long && !stopped });
       if (cache.size > 400) cache.delete(cache.keys().next().value);
-    }
+    } else if (old && long && !stopped) old.settled = true;
     pump(); draw();
   }
 }
-// The position on the board always goes first, then whatever grading still needs.
+// What to think about next: anything not looked at yet, then the board again, deeply.
+function job() {
+  const fresh = wanted.find(fen => !cache.has(fen) || (full && !cache.get(fen).full));
+  if (fresh) return { fen: fresh, time: QUICK };
+  const fen = view?.fen;
+  return fen && wanted.includes(fen) && !cache.get(fen).settled ? { fen, time: LONG } : null;
+}
 function pump() {
-  const next = engine ? wanted.find(fen => !cache.has(fen)) : null;
+  const next = engine ? job() : null;
   if (running) {
-    if (!running.stopped && running.fen !== next) { running.stopped = true; engine.postMessage('stop'); }
+    if (!running.stopped && running.fen !== next?.fen) { running.stopped = true; engine.postMessage('stop'); }
     return;
   }
   if (!next) return;
-  running = { fen: next, result: null, stopped: false };
-  engine.postMessage(`position fen ${next}`);
-  engine.postMessage(`go movetime ${MOVETIME}`);
+  running = { fen: next.fen, long: next.time === LONG, result: null, stopped: false };
+  engine.postMessage(`position fen ${next.fen}`);
+  engine.postMessage(`go movetime ${next.time}`);
 }
-const lookup = fen => finished(fen) || cache.get(fen) || (running?.fen === fen ? running.result : null);
+// The deepest thing known about a position, including the search under way.
+function lookup(fen) {
+  const known = finished(fen) || cache.get(fen), live = running?.fen === fen ? running.result : null;
+  return live && (!known || (live.full && !known.full) || live.depth > known.depth) ? live : known || null;
+}
+const settledOn = fen => finished(fen) || cache.get(fen);
 
 // ---- The picture in the floating window: board, arrow, best move, grade.
 const SQUARE = 60;
 const TONES = { best: '#8fe3a0', good: '#d0ed9c', iffy: '#f0d87a', bad: '#f4ab63', awful: '#ff7a68', '': '#f0f1e9' };
-const blank = (best, grade = '') => ({ fen: new Chess().fen(), orientation: 'w', last: null, arrow: null, best, score: '', grade, tone: '' });
+const blank = (best, grade = '') => ({ fen: new Chess().fen(), orientation: 'w', last: null, arrow: null, best, score: '', grade, tone: '', share: 50, engine: '' });
+// The eval bar sits left of the board.
+const BAR = 28;
 let picture = blank('Loading…'), pulse = null;
 
 const art = Object.fromEntries(Object.entries(PIECES).map(([piece, svg]) => [piece, [...svg.matchAll(/<(path|circle)\b([^>]*)>/g)].map(([, tag, attributes]) => {
@@ -136,10 +236,20 @@ function paintArrow(move, orientation) {
 function write(text, x, y, size, color, align = 'left') {
   pen.font = `700 ${size}px -apple-system, system-ui, Arial, sans-serif`;
   pen.fillStyle = color; pen.textAlign = align;
-  pen.fillText(text, x, y, align === 'left' ? 340 : 120);
+  pen.fillText(text, x, y, align === 'left' ? 340 : 150);
+}
+// White's share of the bar grows from White's side of the board.
+function paintBar(share, orientation) {
+  const height = 480 * share / 100;
+  pen.fillStyle = '#31363b'; pen.fillRect(0, 0, BAR, 480);
+  pen.fillStyle = '#f4f1e6'; pen.fillRect(0, orientation === 'w' ? 480 - height : 0, BAR, height);
+  pen.fillStyle = '#e0803a'; pen.fillRect(0, 239, BAR, 2);
 }
 function paint() {
-  const { fen, orientation, last, arrow, best, score, grade, tone } = picture;
+  const { fen, orientation, last, arrow, best, score, grade, tone, share, engine: label } = picture;
+  paintBar(share, orientation);
+  pen.save();
+  pen.translate(BAR, 0);
   for (let row = 0; row < 8; row++) for (let column = 0; column < 8; column++) {
     // While watching the screen this board must never look checkered, or the
     // watcher could mistake its own window for the game.
@@ -160,15 +270,19 @@ function paint() {
     }
   });
   if (arrow) paintArrow(arrow, orientation);
-  pen.fillStyle = '#152022'; pen.fillRect(0, 480, 480, 120);
+  pen.restore();
+  pen.fillStyle = '#152022'; pen.fillRect(0, 480, 480 + BAR, 120);
   write(best, 16, 533, 44, '#d0ed9c');
-  write(score, 464, 533, 32, '#f0f1e9', 'right');
+  write(score, 464 + BAR, 529, 32, '#f0f1e9', 'right');
+  write(label, 464 + BAR, 551, 15, '#92a29f', 'right');
   write(grade, 16, 579, 27, TONES[tone]);
-  if (pulse !== null) { pen.fillStyle = pulse ? '#ff5a4d' : '#7a2d28'; pen.beginPath(); pen.arc(464, 16, 8, 0, Math.PI * 2); pen.fill(); }
+  if (pulse !== null) { pen.fillStyle = pulse ? '#ff5a4d' : '#7a2d28'; pen.beginPath(); pen.arc(464 + BAR, 16, 8, 0, Math.PI * 2); pen.fill(); }
 }
 
 function draw() {
   if (!view) return;
+  drawn = Date.now();
+  pump();
   const { fen, orientation, side, move, last } = view;
   const turn = fen.split(' ')[1];
   const mine = !side || side === turn;
@@ -185,7 +299,7 @@ function draw() {
 
   let grade = 'Make a move to get it graded.', tone = '';
   if (move) {
-    const before = lookup(move.before), after = lookup(move.after);
+    const before = settledOn(move.before), after = settledOn(move.after);
     if (!before?.done || !after?.done) grade = `${move.san}: checking…`;
     else {
       const [label, kind] = gradeMove(before, after, move.lan);
@@ -194,7 +308,11 @@ function draw() {
       tone = kind;
     }
   }
-  picture = { fen, orientation, last: last?.lan || null, arrow: best, best: headline, score: now ? scoreText(now.score, turn) : '', grade, tone };
+  const chance = now && winChance(now.score);
+  const share = !now ? picture.share : turn === 'w' ? chance : 100 - chance;
+  const depth = now?.depth ? ` · depth ${now.depth}` : '';
+  const engineLabel = full ? `SF 19 full${depth}` : loading || `SF 19 lite${depth}`;
+  picture = { fen, orientation, last: last?.lan || null, arrow: best, best: headline, score: now ? scoreText(now.score, turn) : '', grade, tone, share, engine: engineLabel };
   $('best').textContent = headline;
   $('grade').textContent = grade;
   $('grade').dataset.tone = tone;
@@ -208,16 +326,20 @@ const floating = () => video.webkitPresentationMode === 'picture-in-picture' || 
 const say = text => { $('grade').textContent = text; $('grade').dataset.tone = ''; };
 
 // A clip of the current picture, looping. Used if Safari won't float the live feed.
+// Depth and score tick constantly; only a real change is worth a new clip.
+const clipKey = () => JSON.stringify([picture.fen, picture.best, picture.arrow, picture.grade, picture.orientation, Math.round(picture.share / 5)]);
+let clipQueued = '';
 function queueClip() {
-  const key = JSON.stringify(picture);
-  if (key === clipShown) return;
+  const key = clipKey();
+  if (key === clipShown || key === clipQueued) return;
+  clipQueued = key;
   clearTimeout(clipTimer);
   clipTimer = setTimeout(record, 400);
 }
 async function record() {
   if (recording) { recordAgain = true; return; }
   recording = true;
-  const key = JSON.stringify(picture);
+  const key = clipKey();
   const ticker = setInterval(paint, 100);
   try {
     const stream = canvas.captureStream(10);

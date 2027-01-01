@@ -3,7 +3,7 @@
 body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;background:#152022;color:#f0f1e9}
 #bar{display:flex;align-items:center;gap:12px;padding:max(8px,env(safe-area-inset-top)) 12px 8px;border-bottom:1px solid #2d393b}
 /* Safari only floats a video that is on screen, so it doubles as a thumbnail. */
-#preview{position:relative;width:52px;height:65px;flex:none}
+#preview{position:relative;width:55px;height:65px;flex:none}
 #preview canvas,#preview video{position:absolute;inset:0;width:100%;height:100%;border-radius:4px}
 #info{flex:1;min-width:0}
 #best{font-size:20px;font-weight:700;color:#d0ed9c}
@@ -19,7 +19,9 @@ iframe{flex:1;width:100%;min-height:0;border:0}
 .other{flex:none;font-size:13px;color:#92a29f}
 main{flex:1;overflow:auto;padding:20px;max-width:520px;width:100%;margin:0 auto;line-height:1.5}
 main #watch{width:100%;font-size:18px;padding:16px}
+main #watch:disabled{opacity:.5}
 #report{font-weight:700;color:#d0ed9c;min-height:1.5em}
+#engine{font-size:13px;color:#92a29f}
 #capture{position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:.01;pointer-events:none}
 #seen{margin:0 0 16px;font-size:13px;color:#92a29f}
 #seen img{width:100%;border:1px solid #2d393b;border-radius:6px;margin-top:6px}

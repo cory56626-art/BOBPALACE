@@ -1,5 +1,5 @@
 // Watches the screen, finds a chessboard and follows the game on it.
-import { show, notice, beat } from './app.js?v=3';
+import { show, notice, beat, warm } from './app.js?v=7';
 import { findBoards, readSquares, calibrate, recognise, familiarity, scores, readPosition, maskAt, TILE } from './vision.js?v=6';
 import { Tracker, START } from './tracker.js?v=5';
 import { CBURNETT } from './pieces.js?v=5';
@@ -245,3 +245,18 @@ document.addEventListener('visibilitychange', () => {
 });
 
 notice('Tap Watch screen', '');
+
+// Using every core needs sw.js in charge of the page, which takes one reload.
+// The button stays off until that is settled, so the reload cannot undo a tap.
+const ready = () => { button.disabled = false; warm(); };
+if (!self.crossOriginIsolated && navigator.serviceWorker && !sessionStorage.getItem('coach-reloaded')) {
+  const giveUp = setTimeout(ready, 6000);
+  navigator.serviceWorker.register('./sw.js').then(() => navigator.serviceWorker.ready)
+    .then(() => {
+      if (!button.disabled) return;
+      clearTimeout(giveUp);
+      sessionStorage.setItem('coach-reloaded', '1');
+      location.reload();
+    })
+    .catch(() => { clearTimeout(giveUp); ready(); });
+} else ready();
