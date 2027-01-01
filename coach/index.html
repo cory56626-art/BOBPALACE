@@ -5,20 +5,21 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#152022">
   <title>Gato + Stockfish</title>
-  <link rel="stylesheet" href="./style.css?v=8">
+  <link rel="stylesheet" href="./style.css?v=9">
 </head>
 <body>
   <div id="bar">
     <div id="preview">
-      <canvas id="screen" width="576" height="672"></canvas>
+      <canvas id="screen" width="384" height="448"></canvas>
       <video id="pip" muted autoplay playsinline aria-label="Stockfish board"></video>
     </div>
     <div id="info" aria-live="polite"><div id="best">Loading…</div><div id="grade"></div></div>
     <label><input type="checkbox" id="hints" checked> Hints</label>
+    <button type="button" id="size">Size M</button>
     <button type="button" id="float">Pop out ⧉</button>
     <a class="other" href="./watch.html">Other chess app</a>
   </div>
   <iframe id="gato" src="/THEBOBSBATH/" title="Gato 4"></iframe>
-  <script type="module" src="./app.js?v=8"></script>
+  <script type="module" src="./app.js?v=9"></script>
 </body>
 </html>

@@ -194,8 +194,14 @@ const SQUARE = 60;
 const TONES = { best: '#8fe3a0', good: '#d0ed9c', iffy: '#f0d87a', bad: '#f4ab63', awful: '#ff7a68', '': '#f0f1e9' };
 const blank = (best, grade = '') => ({ fen: new Chess().fen(), orientation: 'w', last: null, arrow: null, best, score: '', grade, tone: '', share: 50, engine: '' });
 // Safari's floating window rounds its corners and can trim the edges, so nothing
-// important goes within PAD of them. The eval bar sits left of the board. The
-// canvas is 576 by 672, both multiples of 16, which video handles cleanly.
+// important goes within PAD of them. The eval bar sits left of the board.
+// Everything is laid out on 576 by 672, then drawn at whatever size is picked.
+const WIDE = 576, TALL = 672;
+// Safari can show a live picture unscaled from the bottom left corner, cutting
+// off the top and right when it is bigger than the floating window. So it is
+// drawn small, and the Size button is there if that is still too big.
+const SIZES = [['M', 2 / 3], ['S', 1 / 2], ['L', 1]], SIZE_KEY = 'coach-size';
+let size = 0, floater = null;
 const PAD = 32, BAR = 24, GAP = 8, LEFT = PAD + BAR + GAP, RIGHT = LEFT + 480;
 let picture = blank('Loading…'), pulse = null;
 
@@ -249,7 +255,8 @@ function paintBar(share, orientation) {
 }
 function paint() {
   const { fen, orientation, last, arrow, best, score, grade, tone, share, engine: label } = picture;
-  pen.fillStyle = '#152022'; pen.fillRect(0, 0, canvas.width, canvas.height);
+  pen.setTransform(canvas.width / WIDE, 0, 0, canvas.height / TALL, 0, 0);
+  pen.fillStyle = '#152022'; pen.fillRect(0, 0, WIDE, TALL);
   paintBar(share, orientation);
   pen.save();
   pen.translate(LEFT, PAD);
@@ -329,7 +336,7 @@ const say = text => { $('grade').textContent = text; $('grade').dataset.tone = '
 
 // A clip of the current picture, looping. Used if Safari won't float the live feed.
 // Depth and score tick constantly; only a real change is worth a new clip.
-const clipKey = () => JSON.stringify([picture.fen, picture.best, picture.arrow, picture.grade, picture.orientation, Math.round(picture.share / 5)]);
+const clipKey = () => JSON.stringify([canvas.width, picture.fen, picture.best, picture.arrow, picture.grade, picture.orientation, Math.round(picture.share / 5)]);
 let clipQueued = '';
 function queueClip() {
   const key = clipKey();
@@ -399,6 +406,29 @@ const label = () => {
 };
 for (const type of ['webkitpresentationmodechanged', 'enterpictureinpicture', 'leavepictureinpicture']) video.addEventListener(type, label);
 
+// Sizes the picture: the chosen size, or smaller if the window is smaller still.
+// Multiples of 16, which video handles cleanly.
+function fit() {
+  let scale = SIZES[size][1];
+  if (floater?.width && floater?.height) scale = Math.max(.35, Math.min(scale, floater.width / WIDE, floater.height / TALL));
+  const width = Math.floor(WIDE * scale / 16) * 16, height = Math.floor(TALL * scale / 16) * 16;
+  if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; paint(); if (clipMode) queueClip(); }
+  const button = $('size'), line = $('window');
+  if (button) button.textContent = `Size ${SIZES[size][0]}`;
+  if (line) line.textContent = floater?.width ? `Floating window ${floater.width} × ${floater.height}, picture ${width} × ${height}.` : '';
+}
+video.addEventListener('enterpictureinpicture', event => {
+  floater = event.pictureInPictureWindow || null;
+  floater?.addEventListener('resize', fit);
+  fit();
+});
+video.addEventListener('leavepictureinpicture', () => { floater = null; fit(); });
+$('size')?.addEventListener('click', () => {
+  size = (size + 1) % SIZES.length;
+  try { localStorage.setItem(SIZE_KEY, SIZES[size][0]); } catch { /* private mode */ }
+  fit();
+});
+
 export function notice(best, grade = '') {
   view = null; wanted = []; pump();
   picture = blank(best, grade);
@@ -444,7 +474,9 @@ if (frame) {
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) video.play().catch(() => {}); });
 
+try { size = Math.max(0, SIZES.findIndex(([name]) => name === localStorage.getItem(SIZE_KEY))); } catch { /* private mode */ }
 // The live feed only sends a frame when the canvas is drawn, so keep drawing it.
+fit();
 paint();
 video.srcObject = canvas.captureStream(10);
 video.play().catch(() => {});

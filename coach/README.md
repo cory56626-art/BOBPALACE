@@ -12,7 +12,7 @@ https://cory56626-art.github.io/BOBPALACE/coach/watch.html
 
 Tap **Watch screen**, tap **Pop out**, then open a chess game, new or already under way. It finds the board and follows the moves. Starting from a new game also teaches it the piece set; part way through, it recognises lichess's default pieces and Gato's. Needs Safari on iPadOS 27 or later for screen capture. Flat (2D) boards only.
 
-The watcher runs the full Stockfish 19 network on all but one core (a 100 MB download, kept after the first time) and keeps thinking about the current position for up to 90 seconds. The bar left of the board is the evaluation, and the depth is shown under the score. The Gato page uses the small one-core build.
+The watcher runs the full Stockfish 19 network on all but one core (a 100 MB download, kept after the first time) and keeps thinking about the current position for up to 90 seconds. The bar left of the board is the evaluation, and the depth is shown under the score. The Gato page uses the small one-core build. If the floating window cuts part of the picture off, tap **Size**.
 
 If the red dot stops blinking when you switch apps, keep the page next to the game. For bots and for reviewing your own games, not for games against people.
 
