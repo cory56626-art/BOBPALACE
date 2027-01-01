@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#152022">
   <title>Stockfish screen watcher</title>
-  <link rel="stylesheet" href="./style.css?v=4">
+  <link rel="stylesheet" href="./style.css?v=6">
 </head>
 <body>
   <div id="bar">
@@ -21,7 +21,7 @@
   <main>
     <button type="button" id="watch">Watch screen</button>
     <p id="report" role="status"></p>
-    <figure id="seen" hidden><figcaption></figcaption><img alt="What the watcher saw"></figure>
+    <figure id="seen" hidden><figcaption></figcaption><img alt="What the watcher saw"><button type="button" id="share">Share picture</button></figure>
     <ol>
       <li>Tap <b>Watch screen</b> and allow it.</li>
       <li>Tap <b>Pop out</b>.</li>
@@ -31,6 +31,6 @@
     <p>For bots and for going over your games. Using it against a person is cheating.</p>
     <video id="capture" muted autoplay playsinline aria-hidden="true"></video>
   </main>
-  <script type="module" src="./watch.js?v=5"></script>
+  <script type="module" src="./watch.js?v=6"></script>
 </body>
 </html>

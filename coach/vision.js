@@ -109,7 +109,10 @@ export function readSquares({ data, width }) {
     for (const oy of [1, TILE - 6]) for (const ox of [1, TILE - 6]) {
       for (let y = oy; y < oy + 5; y++) for (let x = ox; x < ox + 5; x++) for (let k = 0; k < 3; k++) samples[k].push(data[at(x, y) + k]);
     }
-    const back = samples.map(median);
+    const back = samples.map(list => median([...list]));
+    // Textured boards vary on their own, so they need a bigger difference.
+    const grain = median(samples[0].map((_, i) => Math.abs(samples[0][i] - back[0]) + Math.abs(samples[1][i] - back[1]) + Math.abs(samples[2][i] - back[2])));
+    const limit = Math.max(42, Math.min(90, grain * 3.5));
     // A king in check usually sits in a red glow, which is not part of it.
     let red = 0;
     for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
@@ -121,7 +124,7 @@ export function readSquares({ data, width }) {
     for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
       const i = at(x, y);
       if (glowing && (data[i] - data[i + 1]) - (back[0] - back[1]) > 22) continue;
-      if (Math.abs(data[i] - back[0]) + Math.abs(data[i + 1] - back[1]) + Math.abs(data[i + 2] - back[2]) > 42) ink[y * TILE + x] = 1;
+      if (Math.abs(data[i] - back[0]) + Math.abs(data[i + 1] - back[1]) + Math.abs(data[i + 2] - back[2]) > limit) ink[y * TILE + x] = 1;
     }
     // Everything reachable from the edge without crossing ink is background.
     const outside = new Uint8Array(TILE * TILE), stack = [];
@@ -195,15 +198,41 @@ function fit(a, b) {
   }
   return best;
 }
-// How well an outline matches each kind of piece, given known outlines.
+// The outline stretched to fill the tile, with how tall and wide it really was.
+const trimmed = new WeakMap();
+function trim(mask) {
+  let found = trimmed.get(mask);
+  if (found) return found;
+  let left = TILE, right = -1, top = TILE, bottom = -1;
+  for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
+    if (!mask[y * TILE + x]) continue;
+    left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y);
+  }
+  const wide = Math.max(1, right - left + 1), tall = Math.max(1, bottom - top + 1), shape = new Uint8Array(TILE * TILE);
+  for (let y = 2; y < TILE - 2; y++) for (let x = 2; x < TILE - 2; x++) {
+    shape[y * TILE + x] = right < 0 ? 0 : mask[(top + Math.floor((y - 2) * tall / (TILE - 4))) * TILE + left + Math.floor((x - 2) * wide / (TILE - 4))];
+  }
+  found = { shape, wide, tall };
+  trimmed.set(mask, found);
+  return found;
+}
+// How well an outline matches each kind of piece, given known outlines. Also
+// compares shapes alone, for pieces drawn a bit bigger or smaller.
 export function scores(mask, templates) {
-  const result = { p: 0, n: 0, b: 0, r: 0, q: 0, k: 0 };
-  for (const t of templates) result[t.type] = Math.max(result[t.type], fit(mask, t.mask));
+  const result = { p: 0, n: 0, b: 0, r: 0, q: 0, k: 0 }, own = trim(mask);
+  for (const t of templates) {
+    let score = fit(mask, t.mask);
+    const other = trim(t.mask);
+    const size = 1 - Math.abs(own.tall / own.wide - other.tall / other.wide) / 2 - Math.max(0, Math.abs(own.tall / other.tall - 1) - .1);
+    if (score < .85) score = Math.max(score, fit(own.shape, other.shape) * size * .95);
+    result[t.type] = Math.max(result[t.type], score);
+  }
   return result;
 }
 
 // Reads any position from known piece outlines, for joining a game part way.
-// `cal` is what was learnt earlier, if anything. Null unless it makes sense.
+// `cal` is what was learnt earlier, if anything. Returns null if this is not a
+// position, or { unreadable } if some squares could not be made out.
 export function recognise(squares, templates, cal) {
   if (!templates.length) return null;
   const used = squares.map((s, i) => ({ ...s, i, row: i >> 3, column: i % 8 })).filter(s => s.fill > (cal?.fill ?? .2));
@@ -215,12 +244,11 @@ export function recognise(squares, templates, cal) {
     const own = used.filter(s => s.color === color);
     if (!own.length) return null;
     const king = own.reduce((a, b) => (b.scores.k > a.scores.k ? b : a));
-    if (king.scores.k < .55) return null;
-    for (const s of own) {
-      s.type = s === king ? 'k' : ['q', 'r', 'b', 'n', 'p'].reduce((a, b) => (s.scores[b] > s.scores[a] ? b : a));
-      if (s.scores[s.type] < .55) return null;
-    }
+    for (const s of own) s.type = s === king ? 'k' : ['q', 'r', 'b', 'n', 'p'].reduce((a, b) => (s.scores[b] > s.scores[a] ? b : a));
   }
+  const unreadable = used.filter(s => s.scores[s.type] < .5).length;
+  const quality = used.reduce((sum, s) => sum + s.scores[s.type], 0) / used.length;
+  if (unreadable || quality < .62) return { unreadable: unreadable || used.length, quality };
   const height = color => {
     const own = used.filter(s => s.color === color), pawns = own.filter(s => s.type === 'p');
     const list = pawns.length ? pawns : own;
@@ -242,11 +270,19 @@ export function recognise(squares, templates, cal) {
 
   const at = (index, piece) => cells[index] === piece;
   const castling = [at(60, 'K') && at(63, 'R') && 'K', at(60, 'K') && at(56, 'R') && 'Q', at(4, 'k') && at(7, 'r') && 'k', at(4, 'k') && at(0, 'r') && 'q'].filter(Boolean).join('') || '-';
-  return { placement, castling, turn, whiteBottom, fill: cal?.fill ?? .2, light: cut };
+  return { placement, castling, turn, whiteBottom, quality, fill: cal?.fill ?? .2, light: cut };
 }
 
 // The outline of the piece standing on a named square.
 export function maskAt(squares, square, whiteBottom) {
   const index = (8 - Number(square[1])) * 8 + square.charCodeAt(0) - 97;
   return squares[whiteBottom ? index : 63 - index].mask;
+}
+
+// How much a starting position looks like pieces we know, the right way up.
+export function familiarity(squares, whiteBottom, templates) {
+  const back = whiteBottom ? 'rnbqkbnr' : 'rnbkqbnr';
+  let sum = 0;
+  for (let column = 0; column < 8; column++) for (const [row, type] of [[0, back[column]], [1, 'p'], [6, 'p'], [7, back[column]]]) sum += scores(squares[row * 8 + column].mask, templates)[type];
+  return sum / 32;
 }

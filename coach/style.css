@@ -23,3 +23,4 @@ main #watch{width:100%;font-size:18px;padding:16px}
 #capture{position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:.01;pointer-events:none}
 #seen{margin:0 0 16px;font-size:13px;color:#92a29f}
 #seen img{width:100%;border:1px solid #2d393b;border-radius:6px;margin-top:6px}
+#seen button{margin-top:8px;width:100%}

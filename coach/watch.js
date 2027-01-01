@@ -1,6 +1,6 @@
 // Watches the screen, finds a chessboard and follows the game on it.
 import { show, notice, beat } from './app.js?v=3';
-import { findBoards, readSquares, calibrate, recognise, scores, readPosition, maskAt, TILE } from './vision.js?v=5';
+import { findBoards, readSquares, calibrate, recognise, familiarity, scores, readPosition, maskAt, TILE } from './vision.js?v=6';
 import { Tracker, START } from './tracker.js?v=5';
 import { CBURNETT } from './pieces.js?v=5';
 import { PIECES } from './board.js?v=3';
@@ -33,7 +33,7 @@ learn().catch(error => { report.textContent = `Could not load the piece shapes: 
 
 // A starting position that has turned around: a new game as the other colour.
 const TURNED = [...START].reverse().join('');
-let ticker = null, lock = null, sighting = null, previous = '', handled = '', lostAt = 0, ticks = 0, away = null, trip = null, trouble = '';
+let ticker = null, lock = null, sighting = null, previous = '', handled = '', lostAt = 0, ticks = 0, away = null, trip = null, trouble = '', last = { boards: 0, unreadable: 0 };
 const seen = document.getElementById('seen');
 
 function grab(x, y, w, h, width, height) {
@@ -41,17 +41,36 @@ function grab(x, y, w, h, width, height) {
   pen.drawImage(video, x, y, w, h, 0, 0, width, height);
   return pen.getImageData(0, 0, width, height);
 }
-const squaresAt = ({ x, y, size }) => readSquares(grab(x, y, size, size, TILE * 8, TILE * 8));
+// `turns` undoes a capture that arrives sideways or upside down.
+function squaresAt({ x, y, size }, turns = 0) {
+  const side = TILE * 8;
+  work.width = work.height = side;
+  pen.translate(side / 2, side / 2);
+  pen.rotate(turns * Math.PI / 2);
+  pen.drawImage(video, x, y, size, size, -side / 2, -side / 2, side, side);
+  return readSquares(pen.getImageData(0, 0, side, side));
+}
 
-// The first board on screen that `accept` is happy with.
+// The best reading of any board on screen that `accept` is happy with.
 function search(accept) {
+  last = { boards: 0, unreadable: 0 };
   const { videoWidth: w, videoHeight: h } = video;
   const scale = Math.min(1, 1100 / Math.max(w, h));
   for (const board of findBoards(grab(0, 0, w, h, Math.round(w * scale), Math.round(h * scale)))) {
     const rect = { x: board.x / scale, y: board.y / scale, size: board.size / scale };
-    const squares = squaresAt(rect);
-    const result = accept(squares);
-    if (result) return { rect, squares, ...result };
+    last.boards++;
+    let best = null;
+    for (const turns of [0, 1, 3, 2]) {
+      const squares = squaresAt(rect, turns);
+      const result = accept(squares);
+      // A turned picture has to be clearly right to be believed.
+      if (result && (turns === 0 || result.quality > .75)) {
+        const rank = result.quality + (turns === 0 ? .05 : 0);
+        if (!best || rank > best.rank) best = { rect, turns, squares, rank, ...result };
+      }
+      if (best && best.quality > .82) break;
+    }
+    if (best) return best;
   }
   return null;
 }
@@ -66,10 +85,10 @@ function publish() {
 
 // Either a starting position (`cal`, which also teaches the piece set) or any
 // position recognised from known shapes (`read`).
-function begin({ rect, cal, read }) {
+function begin({ rect, cal, read, turns = 0 }) {
   if (cal) tracker.reset();
   else if (!tracker.load(read)) return false;
-  lock = { rect, cal: cal || { fill: read.fill, light: read.light, whiteBottom: read.whiteBottom }, width: video.videoWidth, height: video.videoHeight };
+  lock = { rect, turns, cal: cal || { fill: read.fill, light: read.light, whiteBottom: read.whiteBottom }, width: video.videoWidth, height: video.videoHeight };
   // A starting position shows exactly what this app's pieces look like.
   if (cal) templates = templates.filter(t => !t.learnt).concat(Object.entries(cal.shapes).map(([name, mask]) => ({ type: name[1], mask, learnt: true })));
   previous = handled = tracker.key; lostAt = 0;
@@ -79,19 +98,21 @@ function begin({ rect, cal, read }) {
 }
 const readAny = (squares, cal) => {
   const start = calibrate(squares);
-  if (start) return { cal: start };
+  if (start) return { cal: start, quality: familiarity(squares, start.whiteBottom, templates) };
   const read = recognise(squares, templates, cal);
-  return read && { read };
+  if (read?.unreadable) last.unreadable = last.unreadable ? Math.min(last.unreadable, read.unreadable) : read.unreadable;
+  return read?.placement ? { read, quality: read.quality } : null;
 };
 
 // First sight of a board. It has to hold still for two looks.
 function find() {
-  let boards = 0;
-  const found = search(squares => { boards++; return readAny(squares); });
-  const why = found ? '' : boards ? 'I see a board, but can’t read the pieces.' : 'No board in view yet.';
+  const found = search(squares => readAny(squares));
+  const count = last.unreadable;
+  const why = found ? '' : !last.boards ? 'No board in view yet.'
+    : count && count <= 8 ? `${count} square${count > 1 ? 's' : ''} unreadable. Window in the way?` : 'I see a board, but can’t read the pieces.';
   if (why && why !== trouble) { trouble = why; notice('Show me the board', why); }
-  const steady = found && sighting && sighting.placement === found.read?.placement && Math.abs(found.rect.x - sighting.x) + Math.abs(found.rect.y - sighting.y) + Math.abs(found.rect.size - sighting.size) < found.rect.size * .04;
-  sighting = found ? { ...found.rect, placement: found.read?.placement } : null;
+  const steady = found && sighting && sighting.turns === found.turns && sighting.placement === found.read?.placement && Math.abs(found.rect.x - sighting.x) + Math.abs(found.rect.y - sighting.y) + Math.abs(found.rect.size - sighting.size) < found.rect.size * .04;
+  sighting = found ? { ...found.rect, turns: found.turns, placement: found.read?.placement } : null;
   if (steady) begin(found);
 }
 
@@ -99,18 +120,18 @@ function find() {
 function refind() {
   const found = search(squares => {
     const key = readPosition(squares, lock.cal);
-    if (key === tracker.key || tracker.matches(key).length) return { same: true };
+    if (key === tracker.key || tracker.matches(key).length) return { same: true, quality: 1 };
     return readAny(squares);
   });
   if (!found) return;
   if (!found.same) { begin(found); return; }
-  lock = { ...lock, rect: found.rect, width: video.videoWidth, height: video.videoHeight };
+  lock = { ...lock, rect: found.rect, turns: found.turns, width: video.videoWidth, height: video.videoHeight };
   previous = handled = '';
 }
 
 function follow() {
   if (lock.width !== video.videoWidth || lock.height !== video.videoHeight) { refind(); return; }
-  const squares = squaresAt(lock.rect);
+  const squares = squaresAt(lock.rect, lock.turns);
   const key = readPosition(squares, lock.cal);
   const steady = key === previous;
   previous = key;
@@ -119,7 +140,7 @@ function follow() {
 
   if (key !== handled) {
     handled = key;
-    if (key === TURNED) { const cal = calibrate(squares); if (cal) { begin({ rect: lock.rect, cal }); return; } }
+    if (key === TURNED) { const cal = calibrate(squares); if (cal) { begin({ rect: lock.rect, turns: lock.turns, cal }); return; } }
     const outcome = tracker.update(key, move => {
       const like = scores(maskAt(squares, move.to, lock.cal.whiteBottom), templates);
       return ['q', 'r', 'b', 'n'].reduce((best, piece) => (like[piece] > like[best] ? piece : best));
@@ -130,7 +151,7 @@ function follow() {
   // Lost the thread: just read the whole board again.
   if (lostAt && Date.now() - lostAt > 1200) {
     const again = readAny(squares, lock.cal);
-    if (again && begin({ rect: lock.rect, ...again })) return;
+    if (again && begin({ rect: lock.rect, turns: lock.turns, ...again })) return;
     report.textContent = 'I can’t read the board right now.';
     if (ticks % 4 === 0) refind();
   }
@@ -142,9 +163,9 @@ const glance = () => grab(0, 0, video.videoWidth, video.videoHeight, 24, 24).dat
 // What the screen looked like, to show once watching has stopped.
 function picture() {
   const { videoWidth: w, videoHeight: h } = video;
-  const scale = Math.min(1, 1000 / w);
+  const scale = Math.min(1, 2400 / w);
   grab(0, 0, w, h, Math.round(w * scale), Math.round(h * scale));
-  return work.toDataURL('image/jpeg', .7);
+  return work.toDataURL('image/jpeg', .85);
 }
 
 // Only after stopping, or the watcher would find the board in its own report.
@@ -154,6 +175,7 @@ function reveal() {
   seen.querySelector('figcaption').textContent = trip
     ? `While you were away for ${trip.seconds}s it looked ${trip.looks} times and ${trip.live ? 'saw the screen change' : 'never saw the screen change'}. Capture size ${size}. Last view:`
     : `Capture size ${size}. The last thing it saw:`;
+  if (!lock) seen.querySelector('figcaption').textContent += ` (boards ${last.boards}, unreadable squares ${last.unreadable})`;
   seen.querySelector('img').src = trip?.shot || picture();
   seen.hidden = false;
 }
@@ -199,6 +221,16 @@ button.addEventListener('click', async () => {
   // A worker's clock keeps better time than the page's when it is in the background.
   ticker = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 300)'], { type: 'text/javascript' })));
   ticker.onmessage = tick;
+});
+
+// The share sheet can save it or send it on, at full size.
+document.getElementById('share').addEventListener('click', () => {
+  const url = seen.querySelector('img').src;
+  const bytes = Uint8Array.from(atob(url.slice(url.indexOf(',') + 1)), c => c.charCodeAt(0));
+  const file = new File([bytes], 'watcher.jpg', { type: 'image/jpeg' });
+  if (navigator.canShare?.({ files: [file] })) { navigator.share({ files: [file] }).catch(() => {}); return; }
+  const link = Object.assign(document.createElement('a'), { href: url, download: 'watcher.jpg' });
+  link.click();
 });
 
 // Says afterwards whether Safari kept watching while the page was out of sight.
