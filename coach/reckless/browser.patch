@@ -1,0 +1,36 @@
+diff --git a/.cargo/config.toml b/.cargo/config.toml
+index a9318b3..e3272c8 100644
+--- a/.cargo/config.toml
++++ b/.cargo/config.toml
+@@ -18,8 +18,10 @@ rustflags = ["-C", "target-cpu=native"]
+ 
+ [target.wasm32-unknown-unknown]
+ rustflags = [
+-    "-C", "target-feature=+atomics,+bulk-memory,+simd128,+relaxed-simd",
++    "-C", "target-feature=+atomics,+bulk-memory,+simd128",
+     "-C", "link-arg=--shared-memory",
++    # Deep searches on the main engine thread need more than the 1 MB default.
++    "-C", "link-arg=-zstack-size=8388608",
+     "-C", "link-arg=--max-memory=1073741824",
+     "-C", "link-arg=--import-memory",
+     "-C", "link-arg=--export=__wasm_init_tls",
+diff --git a/src/wasm.rs b/src/wasm.rs
+index 052659d..77d9921 100644
+--- a/src/wasm.rs
++++ b/src/wasm.rs
+@@ -77,6 +77,15 @@ impl Engine {
+         crate::thread::WASM_CALLBACK.with(|c| *c.borrow_mut() = None);
+     }
+ 
++    /// Address of the search status word, so a page can stop a search in progress.
++    pub fn status_address(&self) -> u32 {
++        &self.shared.status as *const _ as u32
++    }
++
++    pub fn set_hash(&mut self, megabytes: u32) {
++        self.shared.tt.resize(1, megabytes as usize);
++    }
++
+     pub fn last_bestmove(&self) -> String {
+         if self.threads[0].root_moves.is_empty() {
+             "(none)".to_string()

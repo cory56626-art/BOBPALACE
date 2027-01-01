@@ -3,17 +3,26 @@
 // come from Gato in the frame below; on watch.html they are read off the screen.
 import { Chess } from './lib/chess.js';
 import { PIECES } from './board.js?v=3';
+import { createReckless } from './reckless/engine.js?v=10';
 
 // A quick look first so a move shows at once, then a long think on the position.
 const QUICK = 1200, LONG = 90000;
-// The full Stockfish network, split up so no single file is huge.
-const PARTS = [0, 1, 2, 3, 4, 5].map(n => `./stockfish/stockfish-19.wasm.part${n}`);
+// The big engines, each split up so no single file is huge.
+const parts = (path, count) => Array.from({ length: count }, (_, n) => `${path}.part${n}`);
+const ENGINES = {
+  stockfish: { name: 'Stockfish 19', short: 'SF 19 full', megabytes: 100, box: 'stockfish-19.0.2', files: parts('./stockfish/stockfish-19.wasm', 6) },
+  reckless: { name: 'Reckless', short: 'Reckless', megabytes: 65, box: 'reckless-01a2f98', files: parts('./reckless/reckless_bg.wasm', 4) },
+};
+const ENGINE_KEY = 'coach-engine';
 const CRASH = 'coach-full-started';
 const KEY = 'gato-coach-hints';
 const $ = id => document.getElementById(id);
 const cache = new Map();
 let engine = null, running = null, wanted = [], view = null, failed = false;
 let full = false, loading = '', drawn = 0;
+// Which big engine is wanted, and a count that tells a stale load to give up.
+let choice = 'stockfish', attempt = 0;
+try { if (localStorage.getItem(ENGINE_KEY) === 'reckless') choice = 'reckless'; } catch { /* private mode */ }
 const video = $('pip'), canvas = $('screen'), frame = $('gato');
 const pen = canvas.getContext('2d');
 
@@ -93,58 +102,100 @@ function launch(url, threads, hash, wait) {
   });
 }
 
-// The small engine answers while the full one downloads, then hands over.
+// The pieces of a big engine, kept after the first download.
+async function fetchParts(spec, tell) {
+  const store = await caches.open(spec.box).catch(() => null);
+  let have = 0;
+  return Promise.all(spec.files.map(async name => {
+    let response = await store?.match(name);
+    if (!response) {
+      response = await fetch(name);
+      if (!response.ok) throw new Error('download failed');
+      await store?.put(name, response.clone()).catch(() => {});
+    }
+    const bytes = await response.arrayBuffer();
+    tell(++have);
+    return bytes;
+  }));
+}
+async function startStockfish(blob, threads, hash, wait) {
+  const wasm = URL.createObjectURL(blob);
+  const worker = await launch(`./stockfish/stockfish-19.js#${encodeURIComponent(wasm)}`, threads, hash, wait);
+  URL.revokeObjectURL(wasm);
+  return worker;
+}
+const startReckless = async (blob, threads, hash, wait) => createReckless(await blob.arrayBuffer(), threads, hash, wait);
+
+// The small engine answers while the big one downloads, then hands over.
 async function upgrade() {
-  let next = null;
+  const mine = ++attempt, spec = ENGINES[choice], boot = choice === 'reckless' ? startReckless : startStockfish;
+  const current = () => mine === attempt;
   let tried = false;
   try {
     // If starting it just took the page down, stay with the small one for a while.
-    if (Date.now() - Number(localStorage.getItem(CRASH)) < 600000) throw new Error('it closed the page last time, try again in 10 minutes');
-    loading = 'loading full 0/6';
-    status('Downloading full Stockfish 19 (100 MB, first time only)… 0 of 6');
-    const store = await caches.open('stockfish-19.0.2').catch(() => null);
-    let have = 0;
-    const parts = await Promise.all(PARTS.map(async name => {
-      let response = await store?.match(name);
-      if (!response) {
-        response = await fetch(name);
-        if (!response.ok) throw new Error('download failed');
-        await store?.put(name, response.clone()).catch(() => {});
-      }
-      const bytes = await response.arrayBuffer();
-      loading = `loading full ${++have}/${PARTS.length}`;
-      status(`Downloading full Stockfish 19 (100 MB, first time only)… ${have} of ${PARTS.length}`);
+    if (Date.now() - Number(localStorage.getItem(`${CRASH}-${choice}`)) < 600000) throw new Error('it closed the page last time, try again in 10 minutes');
+    const progress = have => {
+      if (!current()) return;
+      loading = `loading ${spec.name} ${have}/${spec.files.length}`;
+      status(`Downloading ${spec.name} (${spec.megabytes} MB, first time only)… ${have} of ${spec.files.length}`);
       draw();
-      return bytes;
-    }));
-    const wasm = URL.createObjectURL(new Blob(parts, { type: 'application/wasm' }));
+    };
+    progress(0);
+    const blob = new Blob(await fetchParts(spec, progress), { type: 'application/wasm' });
+    if (!current()) return;
     let threads = Math.max(1, Math.min(navigator.hardwareConcurrency || 4, 16) - 1);
-    status('Starting full Stockfish 19…');
-    localStorage.setItem(CRASH, String(Date.now()));
-    tried = true;
-    const url = `./stockfish/stockfish-19.js#${encodeURIComponent(wasm)}`;
-    try { next = await launch(url, threads, 128, 25000); }
+    status(`Starting ${spec.name}…`);
+    const marker = `${CRASH}-${choice}`;
+    localStorage.setItem(marker, String(Date.now()));
+    tried = marker;
+    let next;
+    try { next = await boot(blob, threads, 128, 25000); }
     catch {
       // Starting many threads now and then hangs; a smaller second go gets through.
       status('Starting took too long, trying again…');
       threads = Math.min(threads, 2);
-      next = await launch(url, threads, 64, 45000);
+      next = await boot(blob, threads, 64, 45000);
     }
-    localStorage.removeItem(CRASH);
-    URL.revokeObjectURL(wasm);
+    localStorage.removeItem(marker);
+    // The other engine may have been picked while this one was starting.
+    if (!current()) { next.terminate(); return; }
     engine?.terminate();
     running = null; full = true; failed = false; loading = '';
     listen(next);
-    status(`Full Stockfish 19 ready, using ${threads} ${threads === 1 ? 'core' : 'cores'}.`);
+    status(`${spec.name} ready, using ${threads} ${threads === 1 ? 'core' : 'cores'}.`);
     pump(); draw();
   } catch (error) {
     // Only a page that closed mid-start should leave the marker behind.
-    if (tried) try { localStorage.removeItem(CRASH); } catch { /* private mode */ }
-    loading = 'lite (full failed)';
-    status(`Using the small Stockfish. The full one failed: ${error.message}`);
+    if (tried) try { localStorage.removeItem(tried); } catch { /* private mode */ }
+    if (!current()) return;
+    loading = `lite (${spec.name} failed)`;
+    status(`Using the small Stockfish. ${spec.name} failed: ${error.message}`);
     draw();
   }
 }
+// Drops the engine in use and everything it worked out, then starts the other.
+function swap(next) {
+  choice = next;
+  try { localStorage.setItem(ENGINE_KEY, next); } catch { /* private mode */ }
+  attempt++;
+  engine?.terminate();
+  engine = running = null;
+  full = failed = false;
+  loading = '';
+  cache.clear();
+  start();
+  pump(); draw();
+}
+const offer = () => {
+  const button = $('engine-switch');
+  if (button) button.textContent = `Engine: ${ENGINES[choice].name} ⇄`;
+};
+$('engine-switch')?.addEventListener('click', () => {
+  swap(choice === 'stockfish' ? 'reckless' : 'stockfish');
+  offer();
+});
+offer();
+
 function read(line) {
   if (!running) return;
   if (line.startsWith('info ') && !/ (upper|lower)bound/.test(line)) {
@@ -300,7 +351,7 @@ function draw() {
   const best = mine && hints ? now?.pv[0] : null;
   const name = best ? sanLine(fen, now.pv, 1)[0] : null;
   const whose = side ? 'Best' : turn === 'w' ? 'White' : 'Black';
-  const headline = failed ? 'Stockfish failed'
+  const headline = failed ? 'Engine failed'
     : finished(fen) ? 'Game over'
       : !mine ? (frame ? 'Gato’s turn' : 'Their turn')
         : !hints ? 'Your move'
@@ -320,7 +371,7 @@ function draw() {
   const chance = now && winChance(now.score);
   const share = !now ? picture.share : turn === 'w' ? chance : 100 - chance;
   const depth = now?.depth ? ` · depth ${now.depth}` : '';
-  const engineLabel = full ? `SF 19 full${depth}` : loading || `SF 19 lite${depth}`;
+  const engineLabel = full ? `${ENGINES[choice].short}${depth}` : loading || `SF 19 lite${depth}`;
   picture = { fen, orientation, last: last?.lan || null, arrow: best, best: headline, score: now ? scoreText(now.score, turn) : '', grade, tone, share, engine: engineLabel };
   $('best').textContent = headline;
   $('grade').textContent = grade;

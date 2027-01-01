@@ -14,10 +14,13 @@ Tap **Watch screen**, tap **Pop out**, then open a chess game, new or already un
 
 The watcher runs the full Stockfish 19 network on all but one core (a 100 MB download, kept after the first time) and keeps thinking about the current position for up to 90 seconds. The bar left of the board is the evaluation, and the depth is shown under the score. The Gato page uses the small one-core build. If the floating window cuts part of the picture off, tap **Size**.
 
+The **Engine** button on the watcher page switches between Stockfish 19 and [Reckless](https://github.com/codedeliveryservice/Reckless) (a 65 MB download the first time). Only one is loaded at a time.
+
 If the red dot stops blinking when you switch apps, keep the page next to the game. For bots and for reviewing your own games, not for games against people.
 
 ## Credits
 
 - [Stockfish 19](https://github.com/nmrugg/stockfish.js) (`stockfish/`, unmodified, GPL-3.0, see `stockfish/Copying.txt`)
+- [Reckless](https://github.com/codedeliveryservice/Reckless) (`reckless/`, AGPL-3.0, see `reckless/README.md` for the build and changes)
 - cburnett pieces (`pieces.js`) by Colin M.L. Burnett, from [chessground](https://github.com/lichess-org/chessground)
 - [chess.js 1.4.0](https://github.com/jhlywa/chess.js) (`lib/`, BSD-2-Clause)

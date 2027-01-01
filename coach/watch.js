@@ -1,5 +1,5 @@
 // Watches the screen, finds a chessboard and follows the game on it.
-import { show, notice, beat, warm } from './app.js?v=9';
+import { show, notice, beat, warm } from './app.js?v=10';
 import { findBoards, readSquares, calibrate, recognise, familiarity, scores, readPosition, maskAt, TILE } from './vision.js?v=6';
 import { Tracker, START } from './tracker.js?v=5';
 import { CBURNETT } from './pieces.js?v=5';
