@@ -1,13 +1,16 @@
-// Stockfish window for Gato. Gato announces its board on a BroadcastChannel;
-// this page listens, analyses, and grades your last move.
+// Gato plays in the frame below and announces its board on a BroadcastChannel.
+// This page runs Stockfish on it and draws the result as a video, which Safari
+// can float over other apps (Picture-in-Picture).
 import { Chess } from './lib/chess.js';
-import { renderBoard } from './board.js';
+import { PIECES } from './board.js?v=2';
 
 const MOVETIME = 900;
 const KEY = 'gato-coach-hints';
 const $ = id => document.getElementById(id);
 const cache = new Map();
 let engine = null, running = null, wanted = [], view = null, failed = false;
+const video = $('pip'), canvas = $('screen'), frame = $('gato');
+const pen = canvas.getContext('2d');
 
 // Winning chance (0-100) for the side to move.
 function winChance({ cp, mate }) {
@@ -48,16 +51,6 @@ function gradeMove(before, after, played) {
   if (drop < 20) return ['Mistake', 'bad'];
   return ['Blunder', 'awful'];
 }
-function arrowSvg(move, orientation) {
-  const point = square => {
-    const file = square.charCodeAt(0) - 97, rank = Number(square[1]) - 1;
-    return orientation === 'w' ? [file + .5, 7.5 - rank] : [7.5 - file, rank + .5];
-  };
-  const [x1, y1] = point(move.slice(0, 2)), [x2, y2] = point(move.slice(2, 4));
-  const angle = Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI, length = Math.hypot(x2 - x1, y2 - y1);
-  return `<g transform="translate(${x1} ${y1}) rotate(${angle})"><path d="M.2 -.09H${length - .42}V-.27L${length} 0L${length - .42} .27V.09H.2Z"/></g>`;
-}
-
 function start() {
   if (engine || failed) return;
   try { engine = new Worker('./stockfish/stockfish-19-lite-single.js'); }
@@ -98,6 +91,77 @@ function pump() {
 }
 const lookup = fen => finished(fen) || cache.get(fen) || (running?.fen === fen ? running.result : null);
 
+// ---- The picture in the floating window: board, arrow, best move, grade.
+const SQUARE = 60;
+const TONES = { best: '#8fe3a0', good: '#d0ed9c', iffy: '#f0d87a', bad: '#f4ab63', awful: '#ff7a68', '': '#f0f1e9' };
+let picture = { fen: new Chess().fen(), orientation: 'w', last: null, arrow: null, best: 'Loading…', score: '', grade: '', tone: '' };
+
+const art = Object.fromEntries(Object.entries(PIECES).map(([piece, svg]) => [piece, [...svg.matchAll(/<(path|circle)\b([^>]*)>/g)].map(([, tag, attributes]) => {
+  const get = name => new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(attributes)?.[1];
+  const shape = tag === 'path' ? new Path2D(get('d')) : new Path2D();
+  if (tag === 'circle') shape.arc(Number(get('cx')), Number(get('cy')), Number(get('r')), 0, Math.PI * 2);
+  return { shape, hollow: get('fill') === 'none', detail: get('class') === 'piece-detail', width: Number(get('stroke-width') || 2) };
+})]));
+
+function corner(square, orientation) {
+  const file = square.charCodeAt(0) - 97, rank = Number(square[1]) - 1;
+  return orientation === 'w' ? [file * SQUARE, (7 - rank) * SQUARE] : [(7 - file) * SQUARE, rank * SQUARE];
+}
+function paintPiece(letter, x, y) {
+  const white = letter === letter.toUpperCase();
+  const fill = white ? '#fff5de' : '#20323d', stroke = white ? '#20323d' : '#eee5cc';
+  pen.save();
+  pen.translate(x + SQUARE * .07, y + SQUARE * .07);
+  pen.scale(SQUARE * .86 / 64, SQUARE * .86 / 64);
+  pen.lineJoin = pen.lineCap = 'round';
+  for (const part of art[letter.toLowerCase()]) {
+    if (!part.hollow) { pen.fillStyle = part.detail ? stroke : fill; pen.fill(part.shape); }
+    pen.strokeStyle = stroke; pen.lineWidth = part.width; pen.stroke(part.shape);
+  }
+  pen.restore();
+}
+function paintArrow(move, orientation) {
+  const [ax, ay] = corner(move.slice(0, 2), orientation), [bx, by] = corner(move.slice(2, 4), orientation);
+  const length = Math.hypot(bx - ax, by - ay);
+  pen.save();
+  pen.translate(ax + SQUARE / 2, ay + SQUARE / 2);
+  pen.rotate(Math.atan2(by - ay, bx - ax));
+  pen.globalAlpha = .75; pen.fillStyle = '#1f7ae0';
+  pen.beginPath();
+  for (const [x, y] of [[12, -6], [length - 26, -6], [length - 26, -17], [length, 0], [length - 26, 17], [length - 26, 6], [12, 6]]) pen.lineTo(x, y);
+  pen.fill();
+  pen.restore();
+}
+function write(text, x, y, size, color, align = 'left') {
+  pen.font = `700 ${size}px -apple-system, system-ui, Arial, sans-serif`;
+  pen.fillStyle = color; pen.textAlign = align;
+  pen.fillText(text, x, y, align === 'left' ? 340 : 120);
+}
+function paint() {
+  const { fen, orientation, last, arrow, best, score, grade, tone } = picture;
+  for (let row = 0; row < 8; row++) for (let column = 0; column < 8; column++) {
+    pen.fillStyle = (row + column) % 2 ? '#809989' : '#e9e5d3';
+    pen.fillRect(column * SQUARE, row * SQUARE, SQUARE, SQUARE);
+  }
+  if (last) {
+    pen.fillStyle = 'rgba(208,224,90,.45)';
+    for (const square of [last.slice(0, 2), last.slice(2, 4)]) pen.fillRect(...corner(square, orientation), SQUARE, SQUARE);
+  }
+  const ranks = fen.split(' ')[0].split('/');
+  ranks.forEach((line, row) => {
+    let file = 0;
+    for (const item of line) {
+      if (item >= '1' && item <= '8') { file += Number(item); continue; }
+      paintPiece(item, ...corner(`${'abcdefgh'[file++]}${8 - row}`, orientation));
+    }
+  });
+  if (arrow) paintArrow(arrow, orientation);
+  pen.fillStyle = '#152022'; pen.fillRect(0, 480, 480, 120);
+  write(best, 16, 533, 44, '#d0ed9c');
+  write(score, 464, 533, 32, '#f0f1e9', 'right');
+  write(grade, 16, 579, 27, TONES[tone]);
+}
+
 function draw() {
   if (!view) return;
   const { fen, orientation, side, move, last } = view;
@@ -105,41 +169,117 @@ function draw() {
   const mine = !side || side === turn;
   const hints = $('hints').checked;
   const now = lookup(fen);
-  renderBoard($('board'), fen, { orientation, disabled: true, lastMove: last ? [last.lan.slice(0, 2), last.lan.slice(2, 4)] : null });
   const best = mine && hints ? now?.pv[0] : null;
-  $('arrow').innerHTML = best ? arrowSvg(best, orientation) : '';
-  $('depth').textContent = now?.depth ? `depth ${now.depth}` : '';
-  const white = now ? (turn === 'w' ? winChance(now.score) : 100 - winChance(now.score)) : 50;
-  document.querySelector('#bar i').style.width = `${white}%`;
-  $('score').textContent = now ? scoreText(now.score, turn) : '…';
-  const line = best ? sanLine(fen, now.pv) : [];
-  const whose = side ? 'Best' : `${turn === 'w' ? 'White' : 'Black'}’s best`;
-  $('best').textContent = failed ? 'Stockfish could not load. Reload this window.'
+  const name = best ? sanLine(fen, now.pv, 1)[0] : null;
+  const whose = side ? 'Best' : turn === 'w' ? 'White' : 'Black';
+  const headline = failed ? 'Stockfish failed'
     : finished(fen) ? 'Game over'
-      : !mine ? 'Waiting for Gato…'
+      : !mine ? 'Gato’s turn'
         : !hints ? 'Your move'
-          : line.length ? `${whose}: ${line[0]}` : 'Thinking…';
-  $('line').textContent = line.slice(1).join(' ');
+          : name ? `${whose}: ${name}` : 'Thinking…';
 
-  const grade = $('grade');
-  grade.dataset.tone = '';
-  if (!move) { grade.textContent = 'Make a move to get it graded.'; return; }
-  const before = lookup(move.before), after = lookup(move.after);
-  if (!before?.done || !after?.done) { grade.textContent = `${move.san}: checking…`; return; }
-  const [label, tone] = gradeMove(before, after, move.lan);
-  const better = tone !== 'best' && hints ? sanLine(move.before, before.pv, 1)[0] : null;
-  grade.textContent = `${move.san}: ${label}${better ? ` · better was ${better}` : ''}`;
-  grade.dataset.tone = tone;
+  let grade = 'Make a move to get it graded.', tone = '';
+  if (move) {
+    const before = lookup(move.before), after = lookup(move.after);
+    if (!before?.done || !after?.done) grade = `${move.san}: checking…`;
+    else {
+      const [label, kind] = gradeMove(before, after, move.lan);
+      const better = kind !== 'best' && hints ? sanLine(move.before, before.pv, 1)[0] : null;
+      grade = `${move.san}: ${label}${better ? ` · better was ${better}` : ''}`;
+      tone = kind;
+    }
+  }
+  picture = { fen, orientation, last: last?.lan || null, arrow: best, best: headline, score: now ? scoreText(now.score, turn) : '', grade, tone };
+  $('best').textContent = headline;
+  $('grade').textContent = grade;
+  $('grade').dataset.tone = tone;
+  paint();
+  if (clipMode) queueClip();
 }
 
+// ---- Floating the video.
+let clipMode = false, recording = false, recordAgain = false, clipTimer = null, checkTimer = null, clipShown = '';
+const floating = () => video.webkitPresentationMode === 'picture-in-picture' || document.pictureInPictureElement === video;
+const say = text => { $('grade').textContent = text; $('grade').dataset.tone = ''; };
+
+// A clip of the current picture, looping. Used if Safari won't float the live feed.
+function queueClip() {
+  const key = JSON.stringify(picture);
+  if (key === clipShown) return;
+  clearTimeout(clipTimer);
+  clipTimer = setTimeout(record, 400);
+}
+async function record() {
+  if (recording) { recordAgain = true; return; }
+  recording = true;
+  const key = JSON.stringify(picture);
+  const ticker = setInterval(paint, 100);
+  try {
+    const stream = canvas.captureStream(10);
+    const type = ['video/mp4', 'video/webm'].find(item => MediaRecorder.isTypeSupported(item));
+    const recorder = new MediaRecorder(stream, type ? { mimeType: type } : {});
+    const chunks = [];
+    recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+    const stopped = new Promise(resolve => { recorder.onstop = resolve; });
+    recorder.start();
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    recorder.stop();
+    await stopped;
+    stream.getTracks().forEach(track => track.stop());
+    const old = video.src;
+    video.srcObject = null;
+    video.loop = true;
+    video.src = URL.createObjectURL(new Blob(chunks, { type: recorder.mimeType }));
+    await video.play();
+    if (old) URL.revokeObjectURL(old);
+    const first = !clipShown;
+    clipShown = key;
+    if (first && !floating()) say('Ready. Tap Pop out again.');
+  } catch (error) {
+    say(`Could not make the floating video: ${error.message}`);
+  }
+  clearInterval(ticker);
+  recording = false;
+  if (recordAgain) { recordAgain = false; queueClip(); }
+}
+function refused(error) {
+  clearTimeout(checkTimer);
+  if (floating()) return;
+  if (!clipMode) { clipMode = true; say('Getting it ready another way…'); record(); return; }
+  say(`Safari would not float it${error?.message ? `: ${error.message}` : ''}`);
+}
+$('float').addEventListener('click', () => {
+  if (floating()) {
+    if (video.webkitPresentationMode === 'picture-in-picture') video.webkitSetPresentationMode('inline');
+    else document.exitPictureInPicture();
+    return;
+  }
+  video.play().catch(() => {});
+  try {
+    // Must run straight from the tap, or Safari ignores it.
+    if (video.webkitSupportsPresentationMode?.('picture-in-picture')) video.webkitSetPresentationMode('picture-in-picture');
+    else if (document.pictureInPictureEnabled) video.requestPictureInPicture().catch(refused);
+    else { say('This browser cannot float video.'); return; }
+  } catch (error) { refused(error); return; }
+  clearTimeout(checkTimer);
+  checkTimer = setTimeout(refused, 1500);
+});
+const label = () => {
+  if (floating()) clearTimeout(checkTimer);
+  $('float').textContent = floating() ? 'Close float' : 'Pop out ⧉';
+};
+for (const type of ['webkitpresentationmodechanged', 'enterpictureinpicture', 'leavepictureinpicture']) video.addEventListener(type, label);
+
 function show(data) {
+  // Another Gato tab may also answer; only the board in the frame counts.
+  const live = frame.contentWindow?.__INTUITION__?.fen;
+  if (live && live !== data.fen) return;
   const move = data.side ? data.moves.findLast(item => item.color === data.side) : data.moves.at(-1);
   view = { fen: data.fen, orientation: data.orientation, side: data.side, move: move || null, last: data.moves.at(-1) || null };
-  $('waiting').hidden = true;
-  $('coach').hidden = false;
   start();
   wanted = [view.fen, ...(move ? [move.before, move.after] : [])].filter(fen => !finished(fen));
   pump(); draw();
+  if (floating()) video.play().catch(() => {});
 }
 
 try { $('hints').checked = localStorage.getItem(KEY) !== 'off'; } catch { /* private mode */ }
@@ -150,10 +290,19 @@ $('hints').addEventListener('change', () => {
 
 const channel = new BroadcastChannel('gato-board');
 channel.onmessage = ({ data }) => { if (data?.type === 'board') show(data); };
-// Ask Gato for the current board, now and whenever this window comes back.
 const hello = () => channel.postMessage({ type: 'hello' });
 hello();
-addEventListener('pageshow', hello);
-addEventListener('focus', hello);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) hello(); });
-const retry = setInterval(() => (view ? clearInterval(retry) : hello()), 2000);
+const retry = setInterval(() => (view ? clearInterval(retry) : hello()), 1000);
+frame.addEventListener('load', () => {
+  hello();
+  // Bring Gato's board into view.
+  const board = frame.contentDocument?.querySelector('.board-workspace');
+  if (board) frame.contentWindow.scrollTo(0, board.getBoundingClientRect().top + frame.contentWindow.scrollY - 4);
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { hello(); video.play().catch(() => {}); } });
+
+// The live feed only sends a frame when the canvas is drawn, so keep drawing it.
+paint();
+video.srcObject = canvas.captureStream(10);
+video.play().catch(() => {});
+setInterval(() => { if (!clipMode) paint(); }, 250);

@@ -1,16 +1,10 @@
 # Gato Coach
 
-A small Stockfish window for [Gato 4](https://cory56626-art.github.io/THEBOBSBATH/). Play on Gato; this window follows along, shows your best move and grades the one you made.
+Play [Gato 4](https://cory56626-art.github.io/THEBOBSBATH/) with a Stockfish board that floats over your other apps.
 
 **Open it:** https://cory56626-art.github.io/BOBPALACE/coach/
 
-## On iPad
-
-1. Open Gato 4 in Safari.
-2. Open a second Safari window (press and hold the Safari icon, New Window) and go to the address above.
-3. In that second window, press and hold the window buttons at the top left and choose Enter Slide Over. Needs a recent iPadOS 26.
-
-Both pages must be in normal (not private) Safari, not added to the Home Screen.
+Gato sits in the page. Tap **Pop out** and the Stockfish board becomes a Picture-in-Picture video: best move, score, and a grade for your last move. It updates as you play. While you are in another app it keeps the last position.
 
 ## Credits
 

@@ -1,5 +1,5 @@
 // Original SVG chess pieces. No remote images or font glyphs are required.
-const PIECES = {
+export const PIECES = {
   p: '<circle cx="32" cy="18" r="8"/><path d="M25 28h14l-3 8 5 12H23l5-12z"/><path d="M21 48h22l3 7H18z"/>',
   r: '<path d="M18 10h8v7h6v-7h6v7h8v-7h3v17l-7 5v15H22V32l-7-5V10z"/><path d="M21 47h22l4 8H17z"/><path d="M23 26h18" fill="none"/>',
   n: '<path d="M21 48c0-10 10-14 12-23l-11 8-9-7 10-12 3-8 8 6c13 1 17 11 17 23v13z"/><path d="m25 13 6 3m-9 9 5-2" fill="none"/><circle cx="35" cy="20" r="1.7" class="piece-detail"/><path d="M20 48h29l3 7H16z"/>',

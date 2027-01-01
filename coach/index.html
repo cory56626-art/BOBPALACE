@@ -4,23 +4,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#152022">
-  <title>Stockfish Coach</title>
-  <link rel="stylesheet" href="./style.css">
+  <title>Gato + Stockfish</title>
+  <link rel="stylesheet" href="./style.css?v=2">
 </head>
 <body>
-  <header><strong>Stockfish</strong><span id="depth"></span></header>
-  <p id="waiting">Waiting for Gato. Keep Gato 4 open in another Safari window.</p>
-  <main id="coach" hidden>
-    <div id="bar"><i></i><b id="score">…</b></div>
-    <div id="board-wrap">
-      <div id="board" class="chessboard" aria-hidden="true" inert></div>
-      <svg id="arrow" viewBox="0 0 8 8" aria-hidden="true"></svg>
+  <div id="bar">
+    <div id="preview">
+      <canvas id="screen" width="480" height="600"></canvas>
+      <video id="pip" muted autoplay playsinline aria-label="Stockfish board"></video>
     </div>
-    <div id="best" aria-live="polite"></div>
-    <div id="line"></div>
-    <div id="grade" aria-live="polite"></div>
-    <label><input type="checkbox" id="hints" checked> Show best move</label>
-  </main>
-  <script type="module" src="./app.js"></script>
+    <div id="info" aria-live="polite"><div id="best">Loading…</div><div id="grade"></div></div>
+    <label><input type="checkbox" id="hints" checked> Hints</label>
+    <button type="button" id="float">Pop out ⧉</button>
+  </div>
+  <iframe id="gato" src="/THEBOBSBATH/" title="Gato 4"></iframe>
+  <script type="module" src="./app.js?v=2"></script>
 </body>
 </html>
