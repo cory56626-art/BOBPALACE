@@ -21,3 +21,5 @@ main{flex:1;overflow:auto;padding:20px;max-width:520px;width:100%;margin:0 auto;
 main #watch{width:100%;font-size:18px;padding:16px}
 #report{font-weight:700;color:#d0ed9c;min-height:1.5em}
 #capture{position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:.01;pointer-events:none}
+#seen{margin:0 0 16px;font-size:13px;color:#92a29f}
+#seen img{width:100%;border:1px solid #2d393b;border-radius:6px;margin-top:6px}

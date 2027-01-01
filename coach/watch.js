@@ -10,7 +10,8 @@ const pen = work.getContext('2d', { willReadFrequently: true });
 const tracker = new Tracker();
 // A starting position that has turned around: a new game as the other colour.
 const TURNED = [...START].reverse().join('');
-let ticker = null, lock = null, sighting = null, previous = '', handled = '', lostAt = 0, ticks = 0, away = null;
+let ticker = null, lock = null, sighting = null, previous = '', handled = '', lostAt = 0, ticks = 0, away = null, trip = null, trouble = '';
+const seen = document.getElementById('seen');
 
 function grab(x, y, w, h, width, height) {
   work.width = width; work.height = height;
@@ -50,7 +51,10 @@ function begin(found) {
 
 // First sight of a board. It has to hold still for two looks.
 function find() {
-  const found = search(squares => { const cal = calibrate(squares); return cal && { cal }; });
+  let boards = 0;
+  const found = search(squares => { boards++; const cal = calibrate(squares); return cal && { cal }; });
+  const why = found ? '' : boards ? 'I see a board, but not a new game.' : 'No board in view yet.';
+  if (why && why !== trouble) { trouble = why; notice('Show me the board', why); }
   const steady = found && sighting && Math.abs(found.rect.x - sighting.x) + Math.abs(found.rect.y - sighting.y) + Math.abs(found.rect.size - sighting.size) < found.rect.size * .04;
   sighting = found?.rect || null;
   if (steady) begin(found);
@@ -98,19 +102,39 @@ function follow() {
 // A small sample of the whole screen, to tell a live feed from a frozen one.
 const glance = () => grab(0, 0, video.videoWidth, video.videoHeight, 24, 24).data;
 
+// What the screen looked like, to show once watching has stopped.
+function picture() {
+  const { videoWidth: w, videoHeight: h } = video;
+  const scale = Math.min(1, 1000 / w);
+  grab(0, 0, w, h, Math.round(w * scale), Math.round(h * scale));
+  return work.toDataURL('image/jpeg', .7);
+}
+
+// Only after stopping, or the watcher would find the board in its own report.
+function reveal() {
+  if (!video.videoWidth) return;
+  const size = `${video.videoWidth}×${video.videoHeight}`;
+  seen.querySelector('figcaption').textContent = trip
+    ? `While you were away for ${trip.seconds}s it looked ${trip.looks} times and ${trip.live ? 'saw the screen change' : 'never saw the screen change'}. Capture size ${size}. Last view:`
+    : `Capture size ${size}. The last thing it saw:`;
+  seen.querySelector('img').src = trip?.shot || picture();
+  seen.hidden = false;
+}
+
 function tick() {
   if (!video.videoWidth) return;
   ticks++;
   beat(ticks % 2 === 0);
-  if (away && ticks % 4 === 0) {
+  if (away && ++away.looks % 4 === 0) {
     const now = glance();
-    if (now.some((value, i) => Math.abs(value - away.before[i]) > 24)) away.live = true;
+    if (now.some((value, i) => Math.abs(value - away.before[i]) > 24)) { away.live = true; away.shot = picture(); }
   }
   try { if (lock) follow(); else if (ticks % 2 === 0) find(); }
   catch (error) { report.textContent = `Reading failed: ${error.message}`; }
 }
 
 function stop() {
+  if (ticker) reveal();
   ticker?.terminate(); ticker = null;
   video.srcObject?.getTracks().forEach(track => track.stop());
   video.srcObject = null;
@@ -129,6 +153,7 @@ button.addEventListener('click', async () => {
   try { stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false }); }
   catch (error) { report.textContent = `Screen capture didn’t start: ${error.message}`; return; }
   video.srcObject = stream;
+  seen.hidden = true; trip = null; trouble = '';
   video.play().catch(() => {});
   stream.getVideoTracks()[0].addEventListener('ended', () => { stop(); notice('Stopped', 'Screen capture ended.'); });
   button.textContent = 'Stop watching';
@@ -142,8 +167,9 @@ button.addEventListener('click', async () => {
 // Says afterwards whether Safari kept watching while the page was out of sight.
 document.addEventListener('visibilitychange', () => {
   if (!ticker || !video.videoWidth) return;
-  if (document.hidden) { away = { before: glance().slice(), live: false, since: Date.now() }; return; }
+  if (document.hidden) { away = { before: glance().slice(), live: false, looks: 0, shot: null, since: Date.now() }; return; }
   if (away && Date.now() - away.since > 4000) {
+    trip = { ...away, seconds: Math.round((Date.now() - away.since) / 1000) };
     report.textContent = away.live ? 'Safari kept watching while you were away.' : 'It didn’t see anything change while you were away. Try keeping this next to your game.';
   }
   away = null;
