@@ -231,9 +231,10 @@ export function scores(mask, templates) {
 }
 
 // Reads any position from known piece outlines, for joining a game part way.
-// `cal` is what was learnt earlier, if anything. Returns null if this is not a
+// `cal` is what was learnt earlier, and `mine` the colour the user says they
+// are ('w' or 'b'), if either is known. Returns null if this is not a
 // position, or { unreadable } if some squares could not be made out.
-export function recognise(squares, templates, cal) {
+export function recognise(squares, templates, cal, mine) {
   if (!templates.length) return null;
   const used = squares.map((s, i) => ({ ...s, i, row: i >> 3, column: i % 8 })).filter(s => s.fill > (cal?.fill ?? .2));
   if (used.length < 2 || used.length > 32) return null;
@@ -254,7 +255,12 @@ export function recognise(squares, templates, cal) {
     const list = pawns.length ? pawns : own;
     return list.reduce((sum, s) => sum + s.row, 0) / list.length;
   };
-  const whiteBottom = cal ? cal.whiteBottom : height('w') >= height('b');
+  // While most pieces are still near home they show which way round the board
+  // is, whatever the last one was: this may be a new game as the other colour.
+  const near = (color, rows) => used.filter(s => s.color === color && rows.includes(s.row)).length;
+  const upright = near('w', [6, 7]) + near('b', [0, 1]), turned = near('b', [6, 7]) + near('w', [0, 1]);
+  const plain = Math.max(upright, turned) >= 18 && Math.abs(upright - turned) >= 12;
+  const whiteBottom = plain ? upright > turned : mine ? mine === 'w' : cal ? cal.whiteBottom : height('w') >= height('b');
   const cells = Array(64).fill(null);
   for (const s of used) cells[whiteBottom ? s.i : 63 - s.i] = s.color === 'w' ? s.type.toUpperCase() : s.type;
   if ([...cells.slice(0, 8), ...cells.slice(56)].some(piece => piece === 'p' || piece === 'P')) return null;
@@ -264,7 +270,7 @@ export function recognise(squares, templates, cal) {
   const usual = [0, 1].map(shade => [0, 1, 2].map(k => median(squares.filter((_, i) => ((i >> 3) + i) % 2 === shade).map(s => s.back[k]))));
   const tinted = squares.map((s, i) => i).filter(i => squares[i].back.reduce((sum, v, k) => sum + Math.abs(v - usual[((i >> 3) + i) % 2][k]), 0) > 28);
   const moved = used.filter(s => tinted.includes(s.i));
-  const me = whiteBottom ? 'w' : 'b', them = whiteBottom ? 'b' : 'w';
+  const me = mine || (whiteBottom ? 'w' : 'b'), them = me === 'w' ? 'b' : 'w';
   const vacated = tinted.length > moved.length;
   const turn = vacated && moved.length && moved.every(s => s.color === me) ? them : me;
 

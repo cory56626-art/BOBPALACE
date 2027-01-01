@@ -3,7 +3,7 @@
 // come from Gato in the frame below; on watch.html they are read off the screen.
 import { Chess } from './lib/chess.js';
 import { PIECES } from './board.js?v=3';
-import { createReckless } from './reckless/engine.js?v=10';
+import { createReckless } from './reckless/engine.js?v=11';
 
 // A quick look first so a move shows at once, then a long think on the position.
 const QUICK = 1200, LONG = 90000;
@@ -77,7 +77,10 @@ function start() {
   engine.postMessage('uci');
   engine.postMessage('setoption name Hash value 32');
   if (self.crossOriginIsolated) upgrade();
-  else status('Using the small Stockfish: this browser would not unlock the full one.');
+  else {
+    loading = frame ? '' : 'lite (full blocked)';
+    status('Using the small Stockfish: this browser would not unlock the full one.');
+  }
 }
 // Starts the engine before there is a position, so the big one is ready sooner.
 export const warm = () => start();
@@ -89,7 +92,9 @@ function launch(url, threads, hash, wait) {
   const worker = new Worker(url);
   return new Promise((resolve, reject) => {
     const give = error => { clearTimeout(limit); worker.terminate(); reject(error); };
-    const limit = setTimeout(() => give(new Error('it did not start')), wait);
+    // Time spent in another app does not count: Safari slows the page down then.
+    const late = () => { if (document.hidden) limit = setTimeout(late, wait); else give(new Error('it did not start')); };
+    let limit = setTimeout(late, wait);
     worker.onerror = event => give(new Error(event.message || 'it did not start'));
     worker.onmessage = ({ data }) => {
       if (data === 'uciok') {
@@ -132,8 +137,11 @@ async function upgrade() {
   const current = () => mine === attempt;
   let tried = false;
   try {
-    // If starting it just took the page down, stay with the small one for a while.
-    if (Date.now() - Number(localStorage.getItem(`${CRASH}-${choice}`)) < 600000) throw new Error('it closed the page last time, try again in 10 minutes');
+    // If starting it just took the page down (or the page was closed part way),
+    // go again using much less memory, and only give up if that did it too.
+    const marker = `${CRASH}-${choice}`, before = localStorage.getItem(marker) || '';
+    const shaken = Date.now() - parseInt(before, 10) < 600000;
+    if (shaken && before.endsWith('gentle')) throw new Error('it closed the page twice, try again in 10 minutes');
     const progress = have => {
       if (!current()) return;
       loading = `loading ${spec.name} ${have}/${spec.files.length}`;
@@ -143,19 +151,20 @@ async function upgrade() {
     progress(0);
     const blob = new Blob(await fetchParts(spec, progress), { type: 'application/wasm' });
     if (!current()) return;
-    let threads = Math.max(1, Math.min(navigator.hardwareConcurrency || 4, 16) - 1);
+    const most = Math.max(1, Math.min(navigator.hardwareConcurrency || 4, 16) - 1);
+    // Threads, memory for positions (MB) and how long to wait. Starting many
+    // threads now and then hangs, and an iPad may refuse the bigger sizes.
+    const goes = shaken ? [[1, 16, 60000]] : [[most, 128, 25000], [Math.min(most, 2), 64, 45000], [1, 16, 60000]];
     status(`Starting ${spec.name}…`);
-    const marker = `${CRASH}-${choice}`;
-    localStorage.setItem(marker, String(Date.now()));
+    localStorage.setItem(marker, `${Date.now()}${shaken ? ' gentle' : ''}`);
     tried = marker;
-    let next;
-    try { next = await boot(blob, threads, 128, 25000); }
-    catch {
-      // Starting many threads now and then hangs; a smaller second go gets through.
-      status('Starting took too long, trying again…');
-      threads = Math.min(threads, 2);
-      next = await boot(blob, threads, 64, 45000);
+    let next, threads, problem;
+    for (const [count, hash, wait] of goes) {
+      try { next = await boot(blob, count, hash, wait); threads = count; break; }
+      catch (error) { problem = error; status('Starting didn’t work, trying again with less…'); }
+      if (!current()) break;
     }
+    if (!next) throw problem;
     localStorage.removeItem(marker);
     // The other engine may have been picked while this one was starting.
     if (!current()) { next.terminate(); return; }
@@ -243,7 +252,7 @@ const settledOn = fen => finished(fen) || cache.get(fen);
 // ---- The picture in the floating window: board, arrow, best move, grade.
 const SQUARE = 60;
 const TONES = { best: '#8fe3a0', good: '#d0ed9c', iffy: '#f0d87a', bad: '#f4ab63', awful: '#ff7a68', '': '#f0f1e9' };
-const blank = (best, grade = '') => ({ fen: new Chess().fen(), orientation: 'w', last: null, arrow: null, best, score: '', grade, tone: '', share: 50, engine: '' });
+const blank = (best, grade = '') => ({ fen: new Chess().fen(), orientation: 'w', last: null, arrow: null, best, score: '', grade, tone: '', share: 50, engine: '', you: '' });
 // Safari's floating window rounds its corners and can trim the edges, so nothing
 // important goes within PAD of them. The eval bar sits left of the board.
 // Everything is laid out on 576 by 672, then drawn at whatever size is picked.
@@ -305,7 +314,7 @@ function paintBar(share, orientation) {
   pen.fillStyle = '#e0803a'; pen.fillRect(PAD, PAD + 239, BAR, 2);
 }
 function paint() {
-  const { fen, orientation, last, arrow, best, score, grade, tone, share, engine: label } = picture;
+  const { fen, orientation, last, arrow, best, score, grade, tone, share, engine: label, you } = picture;
   pen.setTransform(canvas.width / WIDE, 0, 0, canvas.height / TALL, 0, 0);
   pen.fillStyle = '#152022'; pen.fillRect(0, 0, WIDE, TALL);
   paintBar(share, orientation);
@@ -335,6 +344,7 @@ function paint() {
   write(best, PAD, 568, 44, '#d0ed9c');
   write(score, RIGHT, 564, 32, '#f0f1e9', 'right');
   write(label, RIGHT, 586, 15, '#92a29f', 'right');
+  write(you, PAD, 592, 15, '#92a29f');
   write(grade, PAD, 620, 27, TONES[tone], 'left', RIGHT - PAD);
   if (pulse !== null) { pen.fillStyle = pulse ? '#ff5a4d' : '#7a2d28'; pen.beginPath(); pen.arc(RIGHT - 13, PAD + 13, 8, 0, Math.PI * 2); pen.fill(); }
 }
@@ -372,7 +382,7 @@ function draw() {
   const share = !now ? picture.share : turn === 'w' ? chance : 100 - chance;
   const depth = now?.depth ? ` · depth ${now.depth}` : '';
   const engineLabel = full ? `${ENGINES[choice].short}${depth}` : loading || `SF 19 lite${depth}`;
-  picture = { fen, orientation, last: last?.lan || null, arrow: best, best: headline, score: now ? scoreText(now.score, turn) : '', grade, tone, share, engine: engineLabel };
+  picture = { fen, orientation, last: last?.lan || null, arrow: best, best: headline, score: now ? scoreText(now.score, turn) : '', grade, tone, share, engine: engineLabel, you: side ? `You: ${side === 'w' ? 'White' : 'Black'}` : '' };
   $('best').textContent = headline;
   $('grade').textContent = grade;
   $('grade').dataset.tone = tone;
@@ -387,7 +397,7 @@ const say = text => { $('grade').textContent = text; $('grade').dataset.tone = '
 
 // A clip of the current picture, looping. Used if Safari won't float the live feed.
 // Depth and score tick constantly; only a real change is worth a new clip.
-const clipKey = () => JSON.stringify([canvas.width, picture.fen, picture.best, picture.arrow, picture.grade, picture.orientation, Math.round(picture.share / 5)]);
+const clipKey = () => JSON.stringify([canvas.width, picture.fen, picture.best, picture.arrow, picture.grade, picture.orientation, picture.you, Math.round(picture.share / 5)]);
 let clipQueued = '';
 function queueClip() {
   const key = clipKey();

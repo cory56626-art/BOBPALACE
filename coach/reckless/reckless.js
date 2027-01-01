@@ -235,7 +235,7 @@ function __wbg_get_imports(memory) {
             table.set(offset + 2, true);
             table.set(offset + 3, false);
         },
-        memory: memory || new WebAssembly.Memory({initial:1112,maximum:16384,shared:true}),
+        memory: memory || (m => { for (;; m >>= 1) try { return new WebAssembly.Memory({initial:1112,maximum:m,shared:true}); } catch (e) { if (!(e instanceof RangeError) || m <= 4096) throw e; } })(16384),
     };
     return {
         __proto__: null,

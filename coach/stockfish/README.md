@@ -1,7 +1,8 @@
 # Stockfish 19
 
-Unmodified builds from the `stockfish` npm package, version 19.0.2
-(https://github.com/nmrugg/stockfish.js). License: GPL-3.0, see Copying.txt.
+Builds from the `stockfish` npm package, version 19.0.2
+(https://github.com/nmrugg/stockfish.js), with one change in `stockfish-19.js`:
+if a device refuses the full shared memory it asks for less (31 Dec 2026). License: GPL-3.0, see Copying.txt.
 Source code is available at that repository.
 
 - `stockfish-19.*`: the full network on several threads. The `.wasm` is split

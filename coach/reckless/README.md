@@ -15,3 +15,6 @@ Split the result with
 
 `reckless.js` is the generated wrapper. `worker.js` and `engine.js` belong to
 this page: they run Reckless in workers and make it talk like the Stockfish ones.
+
+`reckless.js` also has one hand edit: if a device refuses the full shared memory
+it asks for less (31 Dec 2026). Repeat it after rebuilding.

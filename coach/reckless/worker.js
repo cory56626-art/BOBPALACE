@@ -1,7 +1,7 @@
 // One of Reckless's threads. The first runs searches; the rest wait in shared
 // memory to be handed a share of one. Messages are not used for that hand-over,
 // because the first thread is too busy searching to let them through.
-import init, { Engine, run_helper_thread } from './reckless.js';
+import init, { Engine, run_helper_thread } from './reckless.js?v=11';
 
 const STACK = 8 * 1024 * 1024;
 let engine = null;

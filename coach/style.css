@@ -20,7 +20,7 @@ iframe{flex:1;width:100%;min-height:0;border:0}
 main{flex:1;overflow:auto;padding:20px;max-width:520px;width:100%;margin:0 auto;line-height:1.5}
 main #watch{width:100%;font-size:18px;padding:16px}
 main #watch:disabled{opacity:.5}
-main #engine-switch{width:100%;margin-top:10px;background:#2d393b;color:#f0f1e9}
+main #engine-switch,main #side{width:100%;margin-top:10px;background:#2d393b;color:#f0f1e9}
 #report{font-weight:700;color:#d0ed9c;min-height:1.5em}
 #engine,#window{font-size:13px;color:#92a29f}
 #size{padding:12px 14px;background:#2d393b;color:#f0f1e9}

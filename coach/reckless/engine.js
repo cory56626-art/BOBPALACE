@@ -3,7 +3,9 @@
 
 function answer(worker, message, wait) {
   return new Promise((resolve, reject) => {
-    const limit = setTimeout(() => reject(new Error('it did not start')), wait);
+    // Time spent in another app does not count: Safari slows the page down then.
+    const late = () => { if (document.hidden) limit = setTimeout(late, wait); else reject(new Error('it did not start')); };
+    let limit = setTimeout(late, wait);
     worker.onmessage = ({ data }) => { clearTimeout(limit); resolve(data); };
     worker.onerror = event => { clearTimeout(limit); reject(new Error(event.message || 'it did not start')); };
     worker.postMessage(message);
@@ -13,7 +15,7 @@ function answer(worker, message, wait) {
 export async function createReckless(bytes, threads, hash, wait) {
   const module = await WebAssembly.compile(bytes);
   const mail = new Int32Array(new SharedArrayBuffer(4 * 32));
-  const url = new URL('./worker.js?v=10', import.meta.url);
+  const url = new URL('./worker.js?v=11', import.meta.url);
   const first = new Worker(url, { type: 'module' });
   const workers = [first];
   try {

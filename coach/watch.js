@@ -1,6 +1,6 @@
 // Watches the screen, finds a chessboard and follows the game on it.
-import { show, notice, beat, warm } from './app.js?v=10';
-import { findBoards, readSquares, calibrate, recognise, familiarity, scores, readPosition, maskAt, TILE } from './vision.js?v=6';
+import { show, notice, beat, warm } from './app.js?v=11';
+import { findBoards, readSquares, calibrate, recognise, familiarity, scores, readPosition, maskAt, TILE } from './vision.js?v=7';
 import { Tracker, START } from './tracker.js?v=5';
 import { CBURNETT } from './pieces.js?v=5';
 import { PIECES } from './board.js?v=3';
@@ -35,6 +35,12 @@ learn().catch(error => { report.textContent = `Could not load the piece shapes: 
 const TURNED = [...START].reverse().join('');
 let ticker = null, lock = null, sighting = null, previous = '', handled = '', lostAt = 0, ticks = 0, away = null, trip = null, trouble = '', last = { boards: 0, unreadable: 0 };
 const seen = document.getElementById('seen');
+
+// The colour the user says they are, or null to go by the board.
+let mine = null;
+const you = () => mine || (lock.cal.whiteBottom ? 'w' : 'b');
+const colour = side => (side === 'w' ? 'White' : 'Black');
+const watching = () => `Watching your game. You are ${colour(you())}.`;
 
 function grab(x, y, w, h, width, height) {
   work.width = width; work.height = height;
@@ -77,10 +83,10 @@ function search(accept) {
 
 function publish() {
   const moves = tracker.game.history({ verbose: true }).slice(-2).map(({ color, before, after, lan, san }) => ({ color, before, after, lan, san }));
-  const side = lock.cal.whiteBottom ? 'w' : 'b';
+  const orientation = lock.cal.whiteBottom ? 'w' : 'b', side = you();
   document.body.dataset.fen = tracker.game.fen();
   document.body.dataset.side = side;
-  show({ fen: tracker.game.fen(), orientation: side, side, moves });
+  show({ fen: tracker.game.fen(), orientation, side, moves });
 }
 
 // Either a starting position (`cal`, which also teaches the piece set) or any
@@ -92,14 +98,14 @@ function begin({ rect, cal, read, turns = 0 }) {
   // A starting position shows exactly what this app's pieces look like.
   if (cal) templates = templates.filter(t => !t.learnt).concat(Object.entries(cal.shapes).map(([name, mask]) => ({ type: name[1], mask, learnt: true })));
   previous = handled = tracker.key; lostAt = 0;
-  report.textContent = `Board found. You are ${lock.cal.whiteBottom ? 'White' : 'Black'}.`;
+  report.textContent = `Board found. You are ${colour(you())}.`;
   publish();
   return true;
 }
 const readAny = (squares, cal) => {
   const start = calibrate(squares);
   if (start) return { cal: start, quality: familiarity(squares, start.whiteBottom, templates) };
-  const read = recognise(squares, templates, cal);
+  const read = recognise(squares, templates, cal, mine);
   if (read?.unreadable) last.unreadable = last.unreadable ? Math.min(last.unreadable, read.unreadable) : read.unreadable;
   return read?.placement ? { read, quality: read.quality } : null;
 };
@@ -136,7 +142,7 @@ function follow() {
   const steady = key === previous;
   previous = key;
   if (!steady) return; // something is still sliding
-  if (key === tracker.key) { handled = key; lostAt = 0; report.textContent = 'Watching your game.'; return; }
+  if (key === tracker.key) { handled = key; lostAt = 0; report.textContent = watching(); return; }
 
   if (key !== handled) {
     handled = key;
@@ -145,7 +151,7 @@ function follow() {
       const like = scores(maskAt(squares, move.to, lock.cal.whiteBottom), templates);
       return ['q', 'r', 'b', 'n'].reduce((best, piece) => (like[piece] > like[best] ? piece : best));
     });
-    if (outcome !== 'unknown') { lostAt = 0; report.textContent = 'Watching your game.'; publish(); return; }
+    if (outcome !== 'unknown') { lostAt = 0; report.textContent = watching(); publish(); return; }
     lostAt = Date.now();
   }
   // Lost the thread: just read the whole board again.
@@ -221,6 +227,16 @@ button.addEventListener('click', async () => {
   // A worker's clock keeps better time than the page's when it is in the background.
   ticker = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 300)'], { type: 'text/javascript' })));
   ticker.onmessage = tick;
+});
+
+// Picking a side reads the board afresh.
+const sideButton = document.getElementById('side');
+sideButton.addEventListener('click', () => {
+  mine = mine === null ? 'b' : mine === 'b' ? 'w' : null;
+  sideButton.textContent = `I’m playing: ${mine ? colour(mine) : 'Auto'} ⇄`;
+  if (!ticker) return;
+  lock = null; sighting = null; trouble = '';
+  notice('Show me the board', 'Reading it again.');
 });
 
 // The share sheet can save it or send it on, at full size.
