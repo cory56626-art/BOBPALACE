@@ -110,9 +110,17 @@ export function readSquares({ data, width }) {
       for (let y = oy; y < oy + 5; y++) for (let x = ox; x < ox + 5; x++) for (let k = 0; k < 3; k++) samples[k].push(data[at(x, y) + k]);
     }
     const back = samples.map(median);
+    // A king in check usually sits in a red glow, which is not part of it.
+    let red = 0;
+    for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
+      const i = at(x, y);
+      if (data[i] > 140 && data[i] - data[i + 1] > 100) red++;
+    }
+    const glowing = red > 40;
     const ink = new Uint8Array(TILE * TILE);
     for (let y = 0; y < TILE; y++) for (let x = 0; x < TILE; x++) {
       const i = at(x, y);
+      if (glowing && (data[i] - data[i + 1]) - (back[0] - back[1]) > 22) continue;
       if (Math.abs(data[i] - back[0]) + Math.abs(data[i + 1] - back[1]) + Math.abs(data[i + 2] - back[2]) > 42) ink[y * TILE + x] = 1;
     }
     // Everything reachable from the edge without crossing ink is background.
@@ -142,7 +150,7 @@ export function readSquares({ data, width }) {
     const whole = inside(0);
     let core = inside(2);
     if (core.length < 12) core = inside(1);
-    squares.push({ fill: whole.length / (TILE - 8) ** 2, light: median(core.length < 12 ? whole : core), mask });
+    squares.push({ fill: whole.length / (TILE - 8) ** 2, light: median(core.length < 12 ? whole : core), mask, back });
   }
   return squares;
 }
@@ -174,13 +182,71 @@ export function readPosition(squares, { fill, light, whiteBottom }) {
   return (whiteBottom ? seen : seen.reverse()).join('');
 }
 
+// How alike two outlines are, allowing them to be a pixel out.
+function fit(a, b) {
+  let best = 0;
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+    let both = 0, either = 0;
+    for (let y = 2; y < TILE - 2; y++) for (let x = 2; x < TILE - 2; x++) {
+      const one = a[y * TILE + x], two = b[(y + dy) * TILE + x + dx];
+      both += one & two; either += one | two;
+    }
+    if (either && both / either > best) best = both / either;
+  }
+  return best;
+}
+// How well an outline matches each kind of piece, given known outlines.
+export function scores(mask, templates) {
+  const result = { p: 0, n: 0, b: 0, r: 0, q: 0, k: 0 };
+  for (const t of templates) result[t.type] = Math.max(result[t.type], fit(mask, t.mask));
+  return result;
+}
+
+// Reads any position from known piece outlines, for joining a game part way.
+// `cal` is what was learnt earlier, if anything. Null unless it makes sense.
+export function recognise(squares, templates, cal) {
+  if (!templates.length) return null;
+  const used = squares.map((s, i) => ({ ...s, i, row: i >> 3, column: i % 8 })).filter(s => s.fill > (cal?.fill ?? .2));
+  if (used.length < 2 || used.length > 32) return null;
+  const lights = used.map(s => s.light), low = Math.min(...lights), high = Math.max(...lights);
+  const cut = cal?.light ?? (high - low > 80 ? (low + high) / 2 : 128);
+  for (const s of used) { s.color = s.light > cut ? 'w' : 'b'; s.scores = scores(s.mask, templates); }
+  for (const color of ['w', 'b']) {
+    const own = used.filter(s => s.color === color);
+    if (!own.length) return null;
+    const king = own.reduce((a, b) => (b.scores.k > a.scores.k ? b : a));
+    if (king.scores.k < .55) return null;
+    for (const s of own) {
+      s.type = s === king ? 'k' : ['q', 'r', 'b', 'n', 'p'].reduce((a, b) => (s.scores[b] > s.scores[a] ? b : a));
+      if (s.scores[s.type] < .55) return null;
+    }
+  }
+  const height = color => {
+    const own = used.filter(s => s.color === color), pawns = own.filter(s => s.type === 'p');
+    const list = pawns.length ? pawns : own;
+    return list.reduce((sum, s) => sum + s.row, 0) / list.length;
+  };
+  const whiteBottom = cal ? cal.whiteBottom : height('w') >= height('b');
+  const cells = Array(64).fill(null);
+  for (const s of used) cells[whiteBottom ? s.i : 63 - s.i] = s.color === 'w' ? s.type.toUpperCase() : s.type;
+  if ([...cells.slice(0, 8), ...cells.slice(56)].some(piece => piece === 'p' || piece === 'P')) return null;
+  const placement = Array.from({ length: 8 }, (_, r) => cells.slice(r * 8, r * 8 + 8).map(c => c || '1').join('').replace(/1+/g, run => run.length)).join('/');
+
+  // The last move is usually tinted: its piece belongs to whoever just moved.
+  const usual = [0, 1].map(shade => [0, 1, 2].map(k => median(squares.filter((_, i) => ((i >> 3) + i) % 2 === shade).map(s => s.back[k]))));
+  const tinted = squares.map((s, i) => i).filter(i => squares[i].back.reduce((sum, v, k) => sum + Math.abs(v - usual[((i >> 3) + i) % 2][k]), 0) > 28);
+  const moved = used.filter(s => tinted.includes(s.i));
+  const me = whiteBottom ? 'w' : 'b', them = whiteBottom ? 'b' : 'w';
+  const vacated = tinted.length > moved.length;
+  const turn = vacated && moved.length && moved.every(s => s.color === me) ? them : me;
+
+  const at = (index, piece) => cells[index] === piece;
+  const castling = [at(60, 'K') && at(63, 'R') && 'K', at(60, 'K') && at(56, 'R') && 'Q', at(4, 'k') && at(7, 'r') && 'k', at(4, 'k') && at(0, 'r') && 'q'].filter(Boolean).join('') || '-';
+  return { placement, castling, turn, whiteBottom, fill: cal?.fill ?? .2, light: cut };
+}
+
 // The outline of the piece standing on a named square.
 export function maskAt(squares, square, whiteBottom) {
   const index = (8 - Number(square[1])) * 8 + square.charCodeAt(0) - 97;
   return squares[whiteBottom ? index : 63 - index].mask;
-}
-export function likeness(a, b) {
-  let both = 0, either = 0;
-  for (let i = 0; i < a.length; i++) { both += a[i] & b[i]; either += a[i] | b[i]; }
-  return either ? both / either : 0;
 }

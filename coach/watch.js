@@ -1,13 +1,36 @@
 // Watches the screen, finds a chessboard and follows the game on it.
 import { show, notice, beat } from './app.js?v=3';
-import { findBoards, readSquares, calibrate, readPosition, maskAt, likeness, TILE } from './vision.js?v=3';
-import { Tracker, START } from './tracker.js?v=3';
+import { findBoards, readSquares, calibrate, recognise, scores, readPosition, maskAt, TILE } from './vision.js?v=5';
+import { Tracker, START } from './tracker.js?v=5';
+import { CBURNETT } from './pieces.js?v=5';
+import { PIECES } from './board.js?v=3';
 
 const button = document.getElementById('watch'), report = document.getElementById('report');
 const video = document.getElementById('capture');
 const work = document.createElement('canvas');
 const pen = work.getContext('2d', { willReadFrequently: true });
 const tracker = new Tracker();
+// Outlines of common piece sets, made by reading pictures of them.
+let templates = [];
+async function learn() {
+  const gato = (color, type) => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="-5 -5 74 74"><g fill="${color === 'w' ? '#fff5de' : '#20323d'}" stroke="${color === 'w' ? '#20323d' : '#eee5cc'}" stroke-width="2" stroke-linejoin="round">${PIECES[type]}</g></svg>`);
+  const board = document.createElement('canvas');
+  board.width = board.height = TILE * 8;
+  const ink = board.getContext('2d', { willReadFrequently: true });
+  for (const url of [(color, type) => CBURNETT[color + type], gato]) for (const color of ['w', 'b']) {
+    const types = [...'pnbrqk'];
+    const images = await Promise.all(types.map(async type => { const image = new Image(); image.src = url(color, type); await image.decode(); return image; }));
+    // Once on light squares and once on dark ones.
+    images.forEach((image, column) => ['#f0d9b5', '#b58863'].forEach((shade, row) => {
+      ink.fillStyle = shade; ink.fillRect(column * TILE, row * TILE, TILE, TILE);
+      ink.drawImage(image, column * TILE, row * TILE, TILE, TILE);
+    }));
+    const squares = readSquares(ink.getImageData(0, 0, TILE * 8, TILE * 8));
+    types.forEach((type, column) => templates.push({ type, mask: squares[column].mask }, { type, mask: squares[8 + column].mask }));
+  }
+}
+learn().catch(error => { report.textContent = `Could not load the piece shapes: ${error.message}`; });
+
 // A starting position that has turned around: a new game as the other colour.
 const TURNED = [...START].reverse().join('');
 let ticker = null, lock = null, sighting = null, previous = '', handled = '', lostAt = 0, ticks = 0, away = null, trip = null, trouble = '';
@@ -41,22 +64,34 @@ function publish() {
   show({ fen: tracker.game.fen(), orientation: side, side, moves });
 }
 
-function begin(found) {
-  lock = { rect: found.rect, cal: found.cal, width: video.videoWidth, height: video.videoHeight };
-  tracker.reset();
-  previous = handled = START; lostAt = 0;
-  report.textContent = `Board found. You are ${found.cal.whiteBottom ? 'White' : 'Black'}.`;
+// Either a starting position (`cal`, which also teaches the piece set) or any
+// position recognised from known shapes (`read`).
+function begin({ rect, cal, read }) {
+  if (cal) tracker.reset();
+  else if (!tracker.load(read)) return false;
+  lock = { rect, cal: cal || { fill: read.fill, light: read.light, whiteBottom: read.whiteBottom }, width: video.videoWidth, height: video.videoHeight };
+  // A starting position shows exactly what this app's pieces look like.
+  if (cal) templates = templates.filter(t => !t.learnt).concat(Object.entries(cal.shapes).map(([name, mask]) => ({ type: name[1], mask, learnt: true })));
+  previous = handled = tracker.key; lostAt = 0;
+  report.textContent = `Board found. You are ${lock.cal.whiteBottom ? 'White' : 'Black'}.`;
   publish();
+  return true;
 }
+const readAny = (squares, cal) => {
+  const start = calibrate(squares);
+  if (start) return { cal: start };
+  const read = recognise(squares, templates, cal);
+  return read && { read };
+};
 
 // First sight of a board. It has to hold still for two looks.
 function find() {
   let boards = 0;
-  const found = search(squares => { boards++; const cal = calibrate(squares); return cal && { cal }; });
-  const why = found ? '' : boards ? 'I see a board, but not a new game.' : 'No board in view yet.';
+  const found = search(squares => { boards++; return readAny(squares); });
+  const why = found ? '' : boards ? 'I see a board, but can’t read the pieces.' : 'No board in view yet.';
   if (why && why !== trouble) { trouble = why; notice('Show me the board', why); }
-  const steady = found && sighting && Math.abs(found.rect.x - sighting.x) + Math.abs(found.rect.y - sighting.y) + Math.abs(found.rect.size - sighting.size) < found.rect.size * .04;
-  sighting = found?.rect || null;
+  const steady = found && sighting && sighting.placement === found.read?.placement && Math.abs(found.rect.x - sighting.x) + Math.abs(found.rect.y - sighting.y) + Math.abs(found.rect.size - sighting.size) < found.rect.size * .04;
+  sighting = found ? { ...found.rect, placement: found.read?.placement } : null;
   if (steady) begin(found);
 }
 
@@ -64,12 +99,11 @@ function find() {
 function refind() {
   const found = search(squares => {
     const key = readPosition(squares, lock.cal);
-    if (key === tracker.key || tracker.matches(key).length) return { cal: lock.cal };
-    const cal = calibrate(squares);
-    return cal && { cal, fresh: true };
+    if (key === tracker.key || tracker.matches(key).length) return { same: true };
+    return readAny(squares);
   });
   if (!found) return;
-  if (found.fresh) { begin(found); return; }
+  if (!found.same) { begin(found); return; }
   lock = { ...lock, rect: found.rect, width: video.videoWidth, height: video.videoHeight };
   previous = handled = '';
 }
@@ -85,15 +119,18 @@ function follow() {
 
   if (key !== handled) {
     handled = key;
-    if (key === TURNED) { begin({ rect: lock.rect, cal: calibrate(squares) || { ...lock.cal, whiteBottom: !lock.cal.whiteBottom } }); return; }
+    if (key === TURNED) { const cal = calibrate(squares); if (cal) { begin({ rect: lock.rect, cal }); return; } }
     const outcome = tracker.update(key, move => {
-      const shape = maskAt(squares, move.to, lock.cal.whiteBottom);
-      return ['q', 'r', 'b', 'n'].reduce((best, piece) => (likeness(shape, lock.cal.shapes[move.color + piece]) > likeness(shape, lock.cal.shapes[move.color + best]) ? piece : best), 'q');
+      const like = scores(maskAt(squares, move.to, lock.cal.whiteBottom), templates);
+      return ['q', 'r', 'b', 'n'].reduce((best, piece) => (like[piece] > like[best] ? piece : best));
     });
     if (outcome !== 'unknown') { lostAt = 0; report.textContent = 'Watching your game.'; publish(); return; }
     lostAt = Date.now();
   }
-  if (lostAt && Date.now() - lostAt > 2500) {
+  // Lost the thread: just read the whole board again.
+  if (lostAt && Date.now() - lostAt > 1200) {
+    const again = readAny(squares, lock.cal);
+    if (again && begin({ rect: lock.rect, ...again })) return;
     report.textContent = 'I can’t read the board right now.';
     if (ticks % 4 === 0) refind();
   }

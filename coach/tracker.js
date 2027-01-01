@@ -10,6 +10,20 @@ export const START = occupancy(new Chess().fen());
 export class Tracker {
   constructor() { this.reset(); }
   reset() { this.game = new Chess(); }
+
+  // Start from a position read off the board. If the side said to move could
+  // take the other king, it must really be the other side's turn.
+  load({ placement, turn, castling }) {
+    for (const side of [turn, turn === 'w' ? 'b' : 'w']) {
+      let game;
+      try { game = new Chess(`${placement} ${side} ${castling} - 0 1`); } catch { continue; }
+      const king = game.board().flat().find(p => p?.type === 'k' && p.color !== side);
+      if (game.isAttacked(king.square, side)) continue;
+      this.game = game;
+      return true;
+    }
+    return false;
+  }
   get key() { return occupancy(this.game.fen()); }
 
   matches(key) { return this.game.moves({ verbose: true }).filter(move => occupancy(move.after) === key); }

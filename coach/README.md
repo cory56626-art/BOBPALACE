@@ -10,11 +10,12 @@ Gato sits in the page. Tap **Pop out** and the Stockfish board becomes a Picture
 
 https://cory56626-art.github.io/BOBPALACE/coach/watch.html
 
-Tap **Watch screen**, tap **Pop out**, then open a chess game and start a new one. It finds the board, learns the pieces from the starting position and follows the moves. Needs Safari on iPadOS 27 or later for screen capture. Flat (2D) boards only.
+Tap **Watch screen**, tap **Pop out**, then open a chess game, new or already under way. It finds the board and follows the moves. Starting from a new game also teaches it the piece set; part way through, it recognises lichess's default pieces and Gato's. Needs Safari on iPadOS 27 or later for screen capture. Flat (2D) boards only.
 
 If the red dot stops blinking when you switch apps, keep the page next to the game. For bots and for reviewing your own games, not for games against people.
 
 ## Credits
 
 - [Stockfish 19](https://github.com/nmrugg/stockfish.js) (`stockfish/`, unmodified, GPL-3.0, see `stockfish/Copying.txt`)
+- cburnett pieces (`pieces.js`) by Colin M.L. Burnett, from [chessground](https://github.com/lichess-org/chessground)
 - [chess.js 1.4.0](https://github.com/jhlywa/chess.js) (`lib/`, BSD-2-Clause)
