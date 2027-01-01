@@ -1,8 +1,8 @@
-// Gato plays in the frame below and announces its board on a BroadcastChannel.
-// This page runs Stockfish on it and draws the result as a video, which Safari
-// can float over other apps (Picture-in-Picture).
+// Runs Stockfish on a position and draws the result as a video, which Safari
+// can float over other apps (Picture-in-Picture). On index.html the positions
+// come from Gato in the frame below; on watch.html they are read off the screen.
 import { Chess } from './lib/chess.js';
-import { PIECES } from './board.js?v=2';
+import { PIECES } from './board.js?v=3';
 
 const MOVETIME = 900;
 const KEY = 'gato-coach-hints';
@@ -94,7 +94,8 @@ const lookup = fen => finished(fen) || cache.get(fen) || (running?.fen === fen ?
 // ---- The picture in the floating window: board, arrow, best move, grade.
 const SQUARE = 60;
 const TONES = { best: '#8fe3a0', good: '#d0ed9c', iffy: '#f0d87a', bad: '#f4ab63', awful: '#ff7a68', '': '#f0f1e9' };
-let picture = { fen: new Chess().fen(), orientation: 'w', last: null, arrow: null, best: 'Loading…', score: '', grade: '', tone: '' };
+const blank = (best, grade = '') => ({ fen: new Chess().fen(), orientation: 'w', last: null, arrow: null, best, score: '', grade, tone: '' });
+let picture = blank('Loading…'), pulse = null;
 
 const art = Object.fromEntries(Object.entries(PIECES).map(([piece, svg]) => [piece, [...svg.matchAll(/<(path|circle)\b([^>]*)>/g)].map(([, tag, attributes]) => {
   const get = name => new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(attributes)?.[1];
@@ -140,8 +141,11 @@ function write(text, x, y, size, color, align = 'left') {
 function paint() {
   const { fen, orientation, last, arrow, best, score, grade, tone } = picture;
   for (let row = 0; row < 8; row++) for (let column = 0; column < 8; column++) {
-    pen.fillStyle = (row + column) % 2 ? '#809989' : '#e9e5d3';
+    // While watching the screen this board must never look checkered, or the
+    // watcher could mistake its own window for the game.
+    pen.fillStyle = !frame ? '#a8b8a8' : (row + column) % 2 ? '#809989' : '#e9e5d3';
     pen.fillRect(column * SQUARE, row * SQUARE, SQUARE, SQUARE);
+    if (!frame) { pen.strokeStyle = '#97a797'; pen.lineWidth = 1; pen.strokeRect(column * SQUARE + .5, row * SQUARE + .5, SQUARE - 1, SQUARE - 1); }
   }
   if (last) {
     pen.fillStyle = 'rgba(208,224,90,.45)';
@@ -160,6 +164,7 @@ function paint() {
   write(best, 16, 533, 44, '#d0ed9c');
   write(score, 464, 533, 32, '#f0f1e9', 'right');
   write(grade, 16, 579, 27, TONES[tone]);
+  if (pulse !== null) { pen.fillStyle = pulse ? '#ff5a4d' : '#7a2d28'; pen.beginPath(); pen.arc(464, 16, 8, 0, Math.PI * 2); pen.fill(); }
 }
 
 function draw() {
@@ -174,7 +179,7 @@ function draw() {
   const whose = side ? 'Best' : turn === 'w' ? 'White' : 'Black';
   const headline = failed ? 'Stockfish failed'
     : finished(fen) ? 'Game over'
-      : !mine ? 'Gato’s turn'
+      : !mine ? (frame ? 'Gato’s turn' : 'Their turn')
         : !hints ? 'Your move'
           : name ? `${whose}: ${name}` : 'Thinking…';
 
@@ -270,9 +275,20 @@ const label = () => {
 };
 for (const type of ['webkitpresentationmodechanged', 'enterpictureinpicture', 'leavepictureinpicture']) video.addEventListener(type, label);
 
-function show(data) {
+export function notice(best, grade = '') {
+  view = null; wanted = []; pump();
+  picture = blank(best, grade);
+  $('best').textContent = best;
+  say(grade);
+  paint();
+  if (clipMode) queueClip();
+}
+// The red dot that blinks while the screen is being read.
+export function beat(on) { pulse = on; if (!clipMode) paint(); }
+
+export function show(data) {
   // Another Gato tab may also answer; only the board in the frame counts.
-  const live = frame.contentWindow?.__INTUITION__?.fen;
+  const live = frame?.contentWindow?.__INTUITION__?.fen;
   if (live && live !== data.fen) return;
   const move = data.side ? data.moves.findLast(item => item.color === data.side) : data.moves.at(-1);
   view = { fen: data.fen, orientation: data.orientation, side: data.side, move: move || null, last: data.moves.at(-1) || null };
@@ -288,18 +304,21 @@ $('hints').addEventListener('change', () => {
   draw();
 });
 
-const channel = new BroadcastChannel('gato-board');
-channel.onmessage = ({ data }) => { if (data?.type === 'board') show(data); };
-const hello = () => channel.postMessage({ type: 'hello' });
-hello();
-const retry = setInterval(() => (view ? clearInterval(retry) : hello()), 1000);
-frame.addEventListener('load', () => {
+if (frame) {
+  const channel = new BroadcastChannel('gato-board');
+  channel.onmessage = ({ data }) => { if (data?.type === 'board') show(data); };
+  const hello = () => channel.postMessage({ type: 'hello' });
   hello();
-  // Bring Gato's board into view.
-  const board = frame.contentDocument?.querySelector('.board-workspace');
-  if (board) frame.contentWindow.scrollTo(0, board.getBoundingClientRect().top + frame.contentWindow.scrollY - 4);
-});
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { hello(); video.play().catch(() => {}); } });
+  const retry = setInterval(() => (view ? clearInterval(retry) : hello()), 1000);
+  frame.addEventListener('load', () => {
+    hello();
+    // Bring Gato's board into view.
+    const board = frame.contentDocument?.querySelector('.board-workspace');
+    if (board) frame.contentWindow.scrollTo(0, board.getBoundingClientRect().top + frame.contentWindow.scrollY - 4);
+  });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) hello(); });
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) video.play().catch(() => {}); });
 
 // The live feed only sends a frame when the canvas is drawn, so keep drawing it.
 paint();

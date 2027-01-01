@@ -6,6 +6,14 @@ Play [Gato 4](https://cory56626-art.github.io/THEBOBSBATH/) with a Stockfish boa
 
 Gato sits in the page. Tap **Pop out** and the Stockfish board becomes a Picture-in-Picture video: best move, score, and a grade for your last move. It updates as you play. While you are in another app it keeps the last position.
 
+## Any other chess app
+
+https://cory56626-art.github.io/BOBPALACE/coach/watch.html
+
+Tap **Watch screen**, tap **Pop out**, then open a chess game and start a new one. It finds the board, learns the pieces from the starting position and follows the moves. Needs Safari on iPadOS 27 or later for screen capture. Flat (2D) boards only.
+
+If the red dot stops blinking when you switch apps, keep the page next to the game. For bots and for reviewing your own games, not for games against people.
+
 ## Credits
 
 - [Stockfish 19](https://github.com/nmrugg/stockfish.js) (`stockfish/`, unmodified, GPL-3.0, see `stockfish/Copying.txt`)
