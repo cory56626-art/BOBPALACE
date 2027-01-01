@@ -5,12 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#152022">
   <title>Stockfish screen watcher</title>
-  <link rel="stylesheet" href="./style.css?v=7">
+  <link rel="stylesheet" href="./style.css?v=8">
 </head>
 <body>
   <div id="bar">
     <div id="preview">
-      <canvas id="screen" width="508" height="600"></canvas>
+      <canvas id="screen" width="576" height="672"></canvas>
       <video id="pip" muted autoplay playsinline aria-label="Stockfish board"></video>
     </div>
     <div id="info" aria-live="polite"><div id="best">Loading…</div><div id="grade"></div></div>
@@ -32,6 +32,6 @@
     <p>For bots and for going over your games. Using it against a person is cheating.</p>
     <video id="capture" muted autoplay playsinline aria-hidden="true"></video>
   </main>
-  <script type="module" src="./watch.js?v=7"></script>
+  <script type="module" src="./watch.js?v=8"></script>
 </body>
 </html>

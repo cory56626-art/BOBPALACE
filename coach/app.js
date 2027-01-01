@@ -193,8 +193,10 @@ const settledOn = fen => finished(fen) || cache.get(fen);
 const SQUARE = 60;
 const TONES = { best: '#8fe3a0', good: '#d0ed9c', iffy: '#f0d87a', bad: '#f4ab63', awful: '#ff7a68', '': '#f0f1e9' };
 const blank = (best, grade = '') => ({ fen: new Chess().fen(), orientation: 'w', last: null, arrow: null, best, score: '', grade, tone: '', share: 50, engine: '' });
-// The eval bar sits left of the board.
-const BAR = 28;
+// Safari's floating window rounds its corners and can trim the edges, so nothing
+// important goes within PAD of them. The eval bar sits left of the board. The
+// canvas is 576 by 672, both multiples of 16, which video handles cleanly.
+const PAD = 32, BAR = 24, GAP = 8, LEFT = PAD + BAR + GAP, RIGHT = LEFT + 480;
 let picture = blank('Loading…'), pulse = null;
 
 const art = Object.fromEntries(Object.entries(PIECES).map(([piece, svg]) => [piece, [...svg.matchAll(/<(path|circle)\b([^>]*)>/g)].map(([, tag, attributes]) => {
@@ -233,23 +235,24 @@ function paintArrow(move, orientation) {
   pen.fill();
   pen.restore();
 }
-function write(text, x, y, size, color, align = 'left') {
+function write(text, x, y, size, color, align = 'left', room = align === 'left' ? 340 : 150) {
   pen.font = `700 ${size}px -apple-system, system-ui, Arial, sans-serif`;
   pen.fillStyle = color; pen.textAlign = align;
-  pen.fillText(text, x, y, align === 'left' ? 340 : 150);
+  pen.fillText(text, x, y, room);
 }
 // White's share of the bar grows from White's side of the board.
 function paintBar(share, orientation) {
   const height = 480 * share / 100;
-  pen.fillStyle = '#31363b'; pen.fillRect(0, 0, BAR, 480);
-  pen.fillStyle = '#f4f1e6'; pen.fillRect(0, orientation === 'w' ? 480 - height : 0, BAR, height);
-  pen.fillStyle = '#e0803a'; pen.fillRect(0, 239, BAR, 2);
+  pen.fillStyle = '#31363b'; pen.fillRect(PAD, PAD, BAR, 480);
+  pen.fillStyle = '#f4f1e6'; pen.fillRect(PAD, PAD + (orientation === 'w' ? 480 - height : 0), BAR, height);
+  pen.fillStyle = '#e0803a'; pen.fillRect(PAD, PAD + 239, BAR, 2);
 }
 function paint() {
   const { fen, orientation, last, arrow, best, score, grade, tone, share, engine: label } = picture;
+  pen.fillStyle = '#152022'; pen.fillRect(0, 0, canvas.width, canvas.height);
   paintBar(share, orientation);
   pen.save();
-  pen.translate(BAR, 0);
+  pen.translate(LEFT, PAD);
   for (let row = 0; row < 8; row++) for (let column = 0; column < 8; column++) {
     // While watching the screen this board must never look checkered, or the
     // watcher could mistake its own window for the game.
@@ -271,12 +274,11 @@ function paint() {
   });
   if (arrow) paintArrow(arrow, orientation);
   pen.restore();
-  pen.fillStyle = '#152022'; pen.fillRect(0, 480, 480 + BAR, 120);
-  write(best, 16, 533, 44, '#d0ed9c');
-  write(score, 464 + BAR, 529, 32, '#f0f1e9', 'right');
-  write(label, 464 + BAR, 551, 15, '#92a29f', 'right');
-  write(grade, 16, 579, 27, TONES[tone]);
-  if (pulse !== null) { pen.fillStyle = pulse ? '#ff5a4d' : '#7a2d28'; pen.beginPath(); pen.arc(464 + BAR, 16, 8, 0, Math.PI * 2); pen.fill(); }
+  write(best, PAD, 568, 44, '#d0ed9c');
+  write(score, RIGHT, 564, 32, '#f0f1e9', 'right');
+  write(label, RIGHT, 586, 15, '#92a29f', 'right');
+  write(grade, PAD, 620, 27, TONES[tone], 'left', RIGHT - PAD);
+  if (pulse !== null) { pen.fillStyle = pulse ? '#ff5a4d' : '#7a2d28'; pen.beginPath(); pen.arc(RIGHT - 13, PAD + 13, 8, 0, Math.PI * 2); pen.fill(); }
 }
 
 function draw() {

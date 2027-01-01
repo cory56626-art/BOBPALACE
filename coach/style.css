@@ -3,7 +3,7 @@
 body{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;background:#152022;color:#f0f1e9}
 #bar{display:flex;align-items:center;gap:12px;padding:max(8px,env(safe-area-inset-top)) 12px 8px;border-bottom:1px solid #2d393b}
 /* Safari only floats a video that is on screen, so it doubles as a thumbnail. */
-#preview{position:relative;width:55px;height:65px;flex:none}
+#preview{position:relative;width:56px;height:65px;flex:none}
 #preview canvas,#preview video{position:absolute;inset:0;width:100%;height:100%;border-radius:4px}
 #info{flex:1;min-width:0}
 #best{font-size:20px;font-weight:700;color:#d0ed9c}
